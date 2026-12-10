@@ -62,16 +62,22 @@
   <!-- 降りた人 -->
   <div class="offbox">
     <h2>👤 途中で降りた人 <small>（見かけたら。何人でも）</small></h2>
-    <p class="note">座っていた人が降りたら、号車・近いドア・どんな人・降りた駅を選んで［＋足す］。号車は自分の号車が入っています。</p>
+    <p class="note">座っていた人が降りたら、号車・降りた駅を選んで［＋足す］。性別・年齢層・職業・特徴・メモは分かる分だけ。号車は自分の号車が入っています。</p>
     <div class="sub">号車</div>
     <div id="o-cars" class="grid"></div>
     <div class="sub">近いドア <small>（席がどのドアのそばか・任意）</small></div>
     <div id="o-doors" class="grid"></div>
-    <div class="sub">どんな人</div>
-    <div id="o-who" class="chips"></div>
+    <div class="sub">性別</div>
+    <div id="o-sex" class="chips"></div>
+    <div class="sub">年齢層</div>
+    <div id="o-age" class="chips"></div>
+    <div class="sub">職業</div>
+    <div id="o-job" class="chips"></div>
+    <div class="sub">特徴 <small>（1 つ選ぶ・任意）</small></div>
+    <select id="o-feat"></select>
     <div class="sub">降りた駅</div>
     <div id="o-station" class="grid g3"></div>
-    <input id="o-memo" placeholder="特徴（任意）例：黒いリュック・毎朝見る人">
+    <input id="o-memo" placeholder="メモ（自由に）例：毎朝見る人・グレーのコート">
     <button id="o-add" class="addbtn">＋足す</button>
     <div id="o-list"></div>
   </div>
@@ -137,9 +143,12 @@
     <option value="front">1 号車が先頭（進行方向の前）</option>
     <option value="rear">1 号車が最後尾</option>
   </select>
-  <h2>「どんな人」の選択肢</h2>
-  <p class="note">「、」で区切って入れます。</p>
-  <input id="set-who">
+  <h2>降りた人の選択肢</h2>
+  <p class="note">「、」で区切って入れます。足したり消したりできます。</p>
+  <label>性別<input id="set-sexes"></label>
+  <label>年齢層<input id="set-ages"></label>
+  <label>職業<input id="set-jobs"></label>
+  <label>特徴（プルダウン）<input id="set-feats"></label>
   <h2>路線ごとの両数・ドアの数</h2>
   <div id="set-lines"></div>
   <h2>データの控え</h2>

@@ -1,5 +1,5 @@
 /* 通勤座席メモ：朝の電車で「どの列車の・何号車の・どのドアから乗れば座れたか」「どこで誰が降りたか」をためて、座りやすい乗り口を出す */
-var APP_VERSION = '1.1.0';
+var APP_VERSION = '1.2.0';
 document.getElementById('ver').textContent = 'v' + APP_VERSION;
 
 var KEY_REC = 'commute-seat-records';
@@ -7,7 +7,12 @@ var KEY_LINES = 'commute-seat-lines';
 var KEY_CONF = 'commute-seat-conf';
 var KEY_DRAFT = 'commute-seat-draft';
 var DOW = ['日', '月', '火', '水', '木', '金', '土'];
-var WHO_DEFAULT = ['会社員・男', '会社員・女', '学生', '高校生', '年配', '子連れ', 'その他'];
+var WHO_DEFAULT = ['会社員・男', '会社員・女', '学生', '高校生', '年配', '子連れ', 'その他'];   // v1.1.0 の「どんな人」（古い記録の表示用）
+var SEX_DEFAULT = ['男', '女'];
+var AGE_DEFAULT = ['10〜20代', '30代', '中年（40〜50代）', '高齢者'];
+var JOB_DEFAULT = ['学生', '会社員', '無職', 'わからない'];
+var FEAT_DEFAULT = ['帽子', 'メガネ', 'マスク', 'スーツ', '制服', '作業着', 'リュック', '荷物が多い', 'キャリーケース',
+  'イヤホン', 'スマホを見ている', '寝ている', '本・新聞', '杖', 'ベビーカー・子連れ'];
 
 function $(id) { return document.getElementById(id); }
 function load(k, d) { try { var v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } }
@@ -22,7 +27,10 @@ var records = load(KEY_REC, []);
 var lines = load(KEY_LINES, {});      // { 路線名: { cars, doors, note } }
 var conf = load(KEY_CONF, {});        // { stations: [...], first: 'front'|'rear'|'', who: [...], memo: { 駅: '自分のメモ' } }
 if (!conf.stations || !conf.stations.length) conf.stations = STATION_DEFAULT.slice();
-if (!conf.who || !conf.who.length) conf.who = WHO_DEFAULT.slice();
+if (!conf.sexes || !conf.sexes.length) conf.sexes = SEX_DEFAULT.slice();
+if (!conf.ages || !conf.ages.length) conf.ages = AGE_DEFAULT.slice();
+if (!conf.jobs || !conf.jobs.length) conf.jobs = JOB_DEFAULT.slice();
+if (!conf.feats || !conf.feats.length) conf.feats = FEAT_DEFAULT.slice();
 if (!conf.memo) conf.memo = {};
 if (!lines[LINE_DEFAULT]) lines[LINE_DEFAULT] = { cars: 10, doors: 4, note: '' };
 function saveConf() { save(KEY_CONF, conf); }
@@ -99,12 +107,23 @@ function filterRecs(line, station, train, dow) {
     return true;
   });
 }
+/* 降りた人を短い言葉に（例「男・中年（40〜50代）・会社員」）。v1.1.0 の記録は who をそのまま */
+function personLabel(o) {
+  var a = [o.sex, o.age, o.job].filter(function (x) { return x; });
+  if (a.length) return a.join('・');
+  return o.who || '（不明）';
+}
+function personFull(o) {
+  var t = personLabel(o);
+  if (o.feat) t += '／' + o.feat;
+  return t;
+}
 /* 記録についている「降りた人」をぜんぶ平らに（日付・列車つき） */
 function allOffs(recs) {
   var out = [];
   recs.forEach(function (r) {
     (r.offs || []).forEach(function (o) {
-      out.push({ car: o.car, door: o.door, who: o.who, station: o.station, memo: o.memo, train: r.train, from: r.station, date: r.date, dow: r.dow, line: r.line });
+      out.push({ car: o.car, door: o.door, who: o.who, sex: o.sex, age: o.age, job: o.job, feat: o.feat, station: o.station, memo: o.memo, train: r.train, from: r.station, date: r.date, dow: r.dow, line: r.line });
     });
   });
   return out;
@@ -131,7 +150,10 @@ function showTab(t) {
 /* ---------- 記録 ---------- */
 function emptySel() {
   return { station: null, dow: null, car: null, door: null, res: null, seatAt: null, crowd: null, offs: [],
-    o: { car: null, door: null, who: null, station: null } };
+    o: emptyO() };
+}
+function emptyO(car) {
+  return { car: car || null, door: null, sex: null, age: null, job: null, feat: '', station: null };
 }
 var sel = emptySel();
 
@@ -220,11 +242,17 @@ function refreshRec() {
   buildButtons($('o-cars'), nums(c.cars), o.car || sel.car, '', function (v) { o.car = v; refreshRec(); });
   $('o-doors').style.gridTemplateColumns = 'repeat(' + Math.min(c.doors, 5) + ', 1fr)';
   buildButtons($('o-doors'), nums(c.doors), o.door, '', function (v) { o.door = o.door === v ? null : v; refreshRec(); });
-  buildButtons($('o-who'), conf.who, o.who, '', function (v) { o.who = v; refreshRec(); });
+  // 性別・年齢層・職業はもう一度押すと外れる
+  [['o-sex', conf.sexes, 'sex'], ['o-age', conf.ages, 'age'], ['o-job', conf.jobs, 'job']].forEach(function (x) {
+    buildButtons($(x[0]), x[1], o[x[2]], '', function (v) { o[x[2]] = o[x[2]] === v ? null : v; refreshRec(); });
+  });
+  $('o-feat').innerHTML = '<option value="">（特徴を選ぶ）</option>' + conf.feats.map(function (f) {
+    return '<option' + (f === o.feat ? ' selected' : '') + '>' + esc(f) + '</option>';
+  }).join('');
   buildButtons($('o-station'), stationsAfter(sel.station, false), o.station, '', function (v) { o.station = v; refreshRec(); });
   $('o-list').innerHTML = sel.offs.map(function (x, i) {
     return '<div class="hrow"><button class="del" data-i="' + i + '">×</button><div>' + x.car + '号車' + (x.door ? '・' + x.door + 'ドアのそば' : '') +
-      '　<b>' + esc(x.who) + '</b>　→ ' + esc(x.station) + 'で降りた' + (x.memo ? '<div class="when">' + esc(x.memo) + '</div>' : '') + '</div></div>';
+      '　<b>' + esc(personFull(x)) + '</b>　→ ' + esc(x.station) + 'で降りた' + (x.memo ? '<div class="when">' + esc(x.memo) + '</div>' : '') + '</div></div>';
   }).join('');
   $('o-list').querySelectorAll('.del').forEach(function (b) {
     b.onclick = function () { sel.offs.splice(+b.dataset.i, 1); refreshRec(); };
@@ -257,6 +285,7 @@ document.querySelectorAll('#r-crowd button').forEach(function (b) {
   b.onclick = function () { var v = +b.dataset.v; sel.crowd = sel.crowd === v ? null : v; refreshRec(); };
 });
 ['r-line', 'r-train'].forEach(function (id) { $(id).addEventListener('change', refreshRec); });
+$('o-feat').addEventListener('change', function () { sel.o.feat = $('o-feat').value; saveDraft(); });
 ['r-memo', 'o-memo', 'r-time'].forEach(function (id) { $(id).addEventListener('change', saveDraft); });
 $('r-date').addEventListener('change', function () {
   if ($('r-date').value) sel.dow = new Date($('r-date').value + 'T00:00:00').getDay();
@@ -266,12 +295,11 @@ $('r-date').addEventListener('change', function () {
 $('o-add').onclick = function () {
   var o = sel.o, car = o.car || sel.car, miss = [];
   if (!car) miss.push('号車');
-  if (!o.who) miss.push('どんな人');
   if (!o.station) miss.push('降りた駅');
   if (miss.length) { toast('まだ選んでいません：' + miss.join('・')); return; }
-  sel.offs.push({ car: car, door: o.door, who: o.who, station: o.station, memo: $('o-memo').value.trim() });
+  sel.offs.push({ car: car, door: o.door, sex: o.sex, age: o.age, job: o.job, feat: o.feat || '', station: o.station, memo: $('o-memo').value.trim() });
   // 同じ号車で続けて入れることが多いので号車は残す
-  sel.o = { car: o.car, door: null, who: null, station: null };
+  sel.o = emptyO(o.car);
   $('o-memo').value = '';
   refreshRec();
   toast('降りた人を足しました（' + sel.offs.length + ' 人）');
@@ -390,6 +418,7 @@ function countColor(n, max) {
   var t = max ? n / max : 0;
   return 'hsl(200,60%,' + (95 - Math.round(t * 45)) + '%)';
 }
+var sumCar = null;
 function renderSum() {
   if (!records.length) { $('s-out').innerHTML = '<p class="note">まだ記録がありません。</p>'; return; }
   chainSelects('s', 'すべて');
@@ -452,20 +481,43 @@ function renderSum() {
     });
     h += '</table></div>';
 
-    // どんな人がどこで降りる
-    var whoMap = {};
-    offs.forEach(function (o) { var w = whoMap[o.who] || (whoMap[o.who] = { n: 0, st: {}, car: {} }); w.n++; w.st[o.station] = (w.st[o.station] || 0) + 1; w.car[o.car + '号車'] = (w.car[o.car + '号車'] || 0) + 1; });
-    h += '<h2>どんな人が どこで降りる</h2><table class="list"><tr><th>人</th><th>人数</th><th>降りる駅</th><th>号車</th></tr>' +
-      Object.keys(whoMap).sort(function (a, b) { return whoMap[b].n - whoMap[a].n; }).map(function (w) {
-        return '<tr><td>' + esc(w) + '</td><td>' + whoMap[w].n + '</td><td>' + esc(topStations(whoMap[w].st)) + '</td><td>' + esc(topStations(whoMap[w].car, 2)) + '</td></tr>';
+    // 号車ごとの降りる人リスト
+    var cars = uniq(offs.map(function (o) { return String(o.car); })).map(Number).sort(function (a, b) { return a - b; });
+    if (sumCar == null || cars.indexOf(sumCar) < 0) sumCar = cars[0];
+    var inCar = offs.filter(function (o) { return o.car === sumCar; })
+      .sort(function (a, b) { return sortStations(a.station, b.station) || (a.date < b.date ? 1 : -1); });
+    var cst = {};
+    inCar.forEach(function (o) { cst[o.station] = (cst[o.station] || 0) + 1; });
+    h += '<h2>号車ごとの降りる人リスト</h2><div id="s-cars" class="grid">' + cars.map(function (c2) {
+      return '<button type="button" data-v="' + c2 + '"' + (c2 === sumCar ? ' class="on"' : '') + '>' + c2 + '<span class="sub">' +
+        offs.filter(function (o) { return o.car === c2; }).length + '人</span></button>';
+    }).join('') + '</div>' +
+      '<p class="legend">' + sumCar + '号車：' + inCar.length + ' 人（多い駅 ' + esc(topStations(cst)) + '）。駅の順。</p>' +
+      '<table class="list"><tr><th>駅</th><th>人</th><th>特徴・メモ</th><th>日</th></tr>' +
+      inCar.map(function (o) {
+        return '<tr><td>' + esc(o.station) + '</td><td>' + esc(personLabel(o)) + (o.door ? '<div class="when">' + o.door + 'ドアのそば</div>' : '') + '</td><td>' +
+          esc([o.feat, o.memo].filter(function (x) { return x; }).join('／')) + '</td><td>' + esc(o.date.slice(5)) + '（' + DOW[o.dow] + '）</td></tr>';
       }).join('') + '</table>';
 
-    // 特徴メモがある人（毎朝見る人など）
-    var memos = offs.filter(function (o) { return o.memo; });
-    if (memos.length) {
-      h += '<h2>特徴を書いた人</h2><table class="list"><tr><th>特徴</th><th>号車</th><th>降りた駅</th><th>日</th></tr>' +
-        memos.slice(-30).reverse().map(function (o) { return '<tr><td>' + esc(o.memo) + '</td><td>' + o.car + '</td><td>' + esc(o.station) + '</td><td>' + esc(o.date.slice(5)) + '</td></tr>'; }).join('') + '</table>';
-    }
+    // どんな人がどこで降りる（性別・年齢層・職業・特徴ごと）
+    h += '<h2>どんな人が どこで降りる</h2>';
+    [['性別', 'sex'], ['年齢層', 'age'], ['職業', 'job'], ['特徴', 'feat']].forEach(function (x) {
+      var m = {};
+      offs.forEach(function (o) {
+        var v = o[x[1]];
+        if (!v) return;
+        var w = m[v] || (m[v] = { n: 0, st: {}, car: {} });
+        w.n++; w.st[o.station] = (w.st[o.station] || 0) + 1; w.car[o.car + '号車'] = (w.car[o.car + '号車'] || 0) + 1;
+      });
+      var keys = Object.keys(m).sort(function (a, b) { return m[b].n - m[a].n; });
+      if (!keys.length) return;
+      h += '<table class="list"><tr><th>' + x[0] + '</th><th>人数</th><th>降りる駅</th><th>号車</th></tr>' +
+        keys.map(function (k) {
+          return '<tr><td>' + esc(k) + '</td><td>' + m[k].n + '</td><td>' + esc(topStations(m[k].st)) + '</td><td>' + esc(topStations(m[k].car, 2)) + '</td></tr>';
+        }).join('') + '</table><div style="height:8px"></div>';
+    });
+    var old = offs.filter(function (o) { return !o.sex && !o.age && !o.job && o.who; }).length;
+    if (old) h += '<p class="legend">v1.1.0 で入れた ' + old + ' 人（「どんな人」で入れた分）は、この表には入らず、号車のリストにだけ出ます。</p>';
   }
 
   // 列車ごと
@@ -489,6 +541,9 @@ function renderSum() {
       return '<tr><td>' + DOW[i] + '</td><td>' + byDow[i].n + '</td><td>' + Math.round(byDow[i].seat / byDow[i].n * 100) + '%</td><td>' + Math.round(byDow[i].sum / byDow[i].n) + '</td></tr>';
     }).join('') + '</table>';
   $('s-out').innerHTML = h;
+  if ($('s-cars')) $('s-cars').querySelectorAll('button').forEach(function (b) {
+    b.onclick = function () { sumCar = +b.dataset.v; var y = window.scrollY; renderSum(); window.scrollTo(0, y); };
+  });
 }
 ['s-line', 's-station', 's-train', 's-dow'].forEach(function (id) { $(id).addEventListener('change', renderSum); });
 
@@ -531,7 +586,7 @@ function renderSta() {
       var bc = offsByCar(here);
       mine.push('ここで降りた人 ' + here.length + ' 人：' + bc.slice(0, 3).map(function (x) { return x.car + '号車 ' + x.n; }).join('・'));
       var wm = {};
-      here.forEach(function (o) { wm[o.who] = (wm[o.who] || 0) + 1; });
+      here.forEach(function (o) { var k = personLabel(o); wm[k] = (wm[k] || 0) + 1; });
       mine.push('降りた人：' + topStations(wm, 4));
     }
     h += '<div class="mine"><div class="tag">記録から</div>' + (mine.length ? mine.map(function (m) { return '<div>・' + esc(m) + '</div>'; }).join('') : '<div class="note">まだ記録がありません</div>') + '</div>';
@@ -555,7 +610,7 @@ function renderHist() {
       '<div><b>' + esc(r.station) + ' ' + esc(r.train) + '</b>　' + r.car + '号車 ' + r.door + 'ドア　' + RES_LABEL[r.res] +
       (r.res === 'later' ? '（' + (r.seatAt ? esc(r.seatAt) + 'から' : laterCount(r) + '駅目') + '）' : '') +
       (r.crowd ? '　' + CROWD[r.crowd] : '') + '</div>' +
-      ((r.offs || []).length ? '<div class="when">降りた人：' + r.offs.map(function (o) { return o.car + '号車 ' + esc(o.who) + '→' + esc(o.station); }).join('、') + '</div>' : '') +
+      ((r.offs || []).length ? '<div class="when">降りた人：' + r.offs.map(function (o) { return o.car + '号車 ' + esc(personFull(o)) + '→' + esc(o.station); }).join('、') + '</div>' : '') +
       (r.memo ? '<div class="when">' + esc(r.memo) + '</div>' : '') + '</div></div>';
   }).join('');
   $('h-out').querySelectorAll('.del').forEach(function (b) {
@@ -571,7 +626,10 @@ function renderHist() {
 /* ---------- 設定 ---------- */
 function renderSet() {
   $('set-stations').value = conf.stations.join('、');
-  $('set-who').value = conf.who.join('、');
+  $('set-sexes').value = conf.sexes.join('、');
+  $('set-ages').value = conf.ages.join('、');
+  $('set-jobs').value = conf.jobs.join('、');
+  $('set-feats').value = conf.feats.join('、');
   $('set-first').value = conf.first || '';
   var names = uniq(Object.keys(lines).concat(records.map(function (r) { return r.line; })));
   $('set-lines').innerHTML = names.map(function (n, i) {
@@ -600,9 +658,11 @@ $('set-stations').addEventListener('change', function () {
   var v = splitList($('set-stations').value);
   conf.stations = v.length ? v : STATION_DEFAULT.slice(); saveConf(); renderSet(); toast('駅を保存しました');
 });
-$('set-who').addEventListener('change', function () {
-  var v = splitList($('set-who').value);
-  conf.who = v.length ? v : WHO_DEFAULT.slice(); saveConf(); renderSet(); toast('保存しました');
+[['set-sexes', 'sexes', SEX_DEFAULT], ['set-ages', 'ages', AGE_DEFAULT], ['set-jobs', 'jobs', JOB_DEFAULT], ['set-feats', 'feats', FEAT_DEFAULT]].forEach(function (x) {
+  $(x[0]).addEventListener('change', function () {
+    var v = splitList($(x[0]).value);
+    conf[x[1]] = v.length ? v : x[2].slice(); saveConf(); renderSet(); toast('保存しました');
+  });
 });
 $('set-first').addEventListener('change', function () { conf.first = $('set-first').value; saveConf(); toast('保存しました'); });
 
@@ -665,7 +725,8 @@ $('set-sample').onclick = function () {
     var offs = [];
     for (var k = rnd(4); k > 0; k--) {
       var st = Math.random() < 0.6 ? S[2] : S[1 + rnd(S.length - 1)];
-      offs.push({ car: Math.random() < 0.5 ? car : 1 + rnd(10), door: 1 + rnd(4), who: WHO_DEFAULT[rnd(5)], station: st, memo: '' });
+      offs.push({ car: Math.random() < 0.5 ? car : 1 + rnd(10), door: 1 + rnd(4), sex: SEX_DEFAULT[rnd(2)], age: AGE_DEFAULT[rnd(4)],
+        job: JOB_DEFAULT[rnd(3)], feat: Math.random() < 0.6 ? FEAT_DEFAULT[rnd(FEAT_DEFAULT.length)] : '', station: st, memo: '' });
     }
     var r = {
       id: 'sample' + n + Math.random().toString(36).slice(2, 6),

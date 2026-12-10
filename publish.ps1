@@ -8,7 +8,7 @@ $v = (Select-String -Path app.js -Pattern "APP_VERSION = '([^']+)'").Matches[0].
 $c = (Select-String -Path sw.js -Pattern "PREFIX \+ 'v([^']+)'").Matches[0].Groups[1].Value
 if ($v -ne $c) { throw "app.js の版 $v と sw.js の CACHE $c がちがいます" }
 git add -A
-git commit -m "v$v $desc"
+git commit -m "v$v $desc" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 git push
 if ($LASTEXITCODE -ne 0) { throw "push に失敗" }
 $od = $env:OneDrive; if (-not $od) { $od = Join-Path $env:USERPROFILE "OneDrive" }

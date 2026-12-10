@@ -112,3 +112,5 @@ textarea { display: block; width: 100%; font-size: 16px; padding: 8px 10px; marg
 .tag { font-size: 11px; color: #667; }
 .src { font-size: 12px; margin-top: 2px; }
 .src a { color: #1f5f9c; }
+#o-feat { margin-top: 0; }
+#s-cars button { padding: 8px 0; }
