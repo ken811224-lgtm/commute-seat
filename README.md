@@ -8,3 +8,5 @@
   おすすめの順位は、記録が少ない乗り口を全体の平均に寄せた点（4 回分の重み）で決める
 - 版を上げるとき：app.js の APP_VERSION と sw.js の CACHE を両方上げる
 - 試すとき：このフォルダで `python -m http.server 8795`（.claude/launch.json の「通勤座席メモ」）
+- 公開先：https://ken811224-lgtm.github.io/commute-seat/（GitHub ken811224-lgtm/commute-seat）。スマホで開く QR は docs\スマホで開くQR.png
+- 公開のしかた：`.\publish.ps1 "変えたこと"`（GitHub へ公開＋OneDrive\claudecode へ控え）
