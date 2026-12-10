@@ -10,3 +10,4 @@
 - 試すとき：このフォルダで `python -m http.server 8795`（.claude/launch.json の「通勤座席メモ」）
 - 公開先：https://ken811224-lgtm.github.io/commute-seat/（GitHub ken811224-lgtm/commute-seat）。スマホで開く QR は docs\スマホで開くQR.png
 - 公開のしかた：`.\publish.ps1 "変えたこと"`（GitHub へ公開＋OneDrive\claudecode へ控え）
+- スプレッドシート保存：gas-deploy\（GitHub に上げない。Code.js・URL.txt・secret.txt・つなぐQR.png・やり方.txt）。GAS を直したら やり方.txt の手順で push・deploy

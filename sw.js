@@ -6,7 +6,7 @@
  * 使い方：アプリのフォルダ（index.html と同じ所）にコピーして、PREFIX・CACHE・FILES を直す
  */
 var PREFIX = 'commute-seat-';              // ★ アプリごとに違う名前（同じアドレスのほかのアプリと重ねない・あとで変えない）
-var CACHE = PREFIX + 'v1.2.0';        // ★ 版を上げるたびに変える（app.js の APP_VERSION とそろえる）
+var CACHE = PREFIX + 'v1.3.0';        // ★ 版を上げるたびに変える（app.js の APP_VERSION とそろえる）
 var FILES = [                         // ★ そのアプリの部品（画像・アイコンも）
   './',
   'index.html',

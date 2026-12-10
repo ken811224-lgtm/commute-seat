@@ -14,7 +14,7 @@
 </head>
 <body>
 <header>
-  <h1>🚃 通勤座席メモ <span id="ver"></span></h1>
+  <h1>🚃 通勤座席メモ <span id="ver"></span> <span id="cloud"></span></h1>
   <nav id="tabs">
     <button data-tab="rec" class="on">記録</button>
     <button data-tab="best">おすすめ</button>
@@ -151,8 +151,15 @@
   <label>特徴（プルダウン）<input id="set-feats"></label>
   <h2>路線ごとの両数・ドアの数</h2>
   <div id="set-lines"></div>
-  <h2>データの控え</h2>
-  <p class="note">データはこのスマホの中だけにあります。機種変更の前などに控えを保存してください。</p>
+  <h2>☁ スプレッドシートに保存</h2>
+  <p class="note">記録はまずスマホにしまい、電波があるときに Google スプレッドシート「通勤座席メモの記録」へ送ります。つなぐときは、パソコンに出した「つなぐ QR」をスマホで読むと、下の 2 つが自動で入ります。［見本］の記録は送りません。</p>
+  <label>保存先の URL<input id="sync-url" placeholder="https://script.google.com/macros/s/…/exec"></label>
+  <label>合言葉<input id="sync-secret" autocomplete="off"></label>
+  <div id="sync-status" class="note"></div>
+  <button id="sync-now">今すぐ送る</button>
+  <button id="sync-pull">スプレッドシートから戻す</button>
+  <h2>データの控え（ファイル）</h2>
+  <p class="note">スプレッドシートとは別に、ファイルで控えをとることもできます。</p>
   <button id="set-export">控えを保存（JSON）</button>
   <label class="filebtn">控えから戻す<input type="file" id="set-import" accept=".json,application/json"></label>
   <h2>試しのデータ</h2>

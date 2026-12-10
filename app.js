@@ -1,11 +1,13 @@
 /* 通勤座席メモ：朝の電車で「どの列車の・何号車の・どのドアから乗れば座れたか」「どこで誰が降りたか」をためて、座りやすい乗り口を出す */
-var APP_VERSION = '1.2.0';
+var APP_VERSION = '1.3.0';
 document.getElementById('ver').textContent = 'v' + APP_VERSION;
 
 var KEY_REC = 'commute-seat-records';
 var KEY_LINES = 'commute-seat-lines';
 var KEY_CONF = 'commute-seat-conf';
 var KEY_DRAFT = 'commute-seat-draft';
+var KEY_DIRTY = 'commute-seat-dirty';     // まだスプレッドシートへ送っていない記録の ID
+var KEY_DELETED = 'commute-seat-deleted'; // 消したのをまだ伝えていない記録の ID
 var DOW = ['日', '月', '火', '水', '木', '金', '土'];
 var WHO_DEFAULT = ['会社員・男', '会社員・女', '学生', '高校生', '年配', '子連れ', 'その他'];   // v1.1.0 の「どんな人」（古い記録の表示用）
 var SEX_DEFAULT = ['男', '女'];
@@ -327,6 +329,7 @@ $('r-save').onclick = function () {
   r.later = laterCount(r);
   records.push(r);
   save(KEY_REC, records);
+  markDirty([r]);
   // 路線・駅・列車はそのまま残す（明日も同じのに乗ることが多いので）。号車・結果・降りた人は空にする
   var st = sel.station;
   sel = emptySel(); sel.station = st;
@@ -335,6 +338,7 @@ $('r-save').onclick = function () {
   refreshRec();
   localStorage.removeItem(KEY_DRAFT);
   toast('記録しました（' + records.length + ' 件目）');
+  syncSoon(500);
   window.scrollTo(0, 0);
 };
 
@@ -594,7 +598,7 @@ function renderSta() {
     return h + '</div>';
   }).join('');
   $('sta-out').querySelectorAll('.stamemo').forEach(function (t) {
-    t.addEventListener('change', function () { conf.memo[t.dataset.s] = t.value.trim(); saveConf(); toast('メモを保存しました'); });
+    t.addEventListener('change', function () { conf.memo[t.dataset.s] = t.value.trim(); saveConf(); toast('メモを保存しました'); syncSoon(2000); });
   });
 }
 
@@ -618,7 +622,9 @@ function renderHist() {
       if (!confirm('この記録を消しますか？')) return;
       records = records.filter(function (r) { return r.id !== b.dataset.id; });
       save(KEY_REC, records);
+      markDeleted(b.dataset.id);
       renderHist();
+      syncSoon(500);
     };
   });
 }
@@ -631,6 +637,9 @@ function renderSet() {
   $('set-jobs').value = conf.jobs.join('、');
   $('set-feats').value = conf.feats.join('、');
   $('set-first').value = conf.first || '';
+  $('sync-url').value = conf.sync.url || '';
+  $('sync-secret').value = conf.sync.secret || '';
+  showCloud();
   var names = uniq(Object.keys(lines).concat(records.map(function (r) { return r.line; })));
   $('set-lines').innerHTML = names.map(function (n, i) {
     var c = lineConf(n);
@@ -685,7 +694,9 @@ $('set-import').onchange = function (e) {
       if (!d || !Array.isArray(d.records)) throw new Error('形がちがいます');
       var have = {}, add = 0;
       records.forEach(function (r) { have[r.id] = 1; });
-      d.records.forEach(function (r) { if (!have[r.id]) { records.push(r); add++; } });
+      var news = [];
+      d.records.forEach(function (r) { if (!have[r.id]) { records.push(r); news.push(r); add++; } });
+      markDirty(news);
       Object.keys(d.lines || {}).forEach(function (k) { if (!lines[k]) lines[k] = d.lines[k]; });
       if (d.conf && d.conf.memo) Object.keys(d.conf.memo).forEach(function (k) { if (!conf.memo[k]) conf.memo[k] = d.conf.memo[k]; });
       save(KEY_REC, records); save(KEY_LINES, lines); saveConf();
@@ -697,7 +708,7 @@ $('set-import').onchange = function (e) {
   fr.readAsText(f);
 };
 $('set-clear').onclick = function () {
-  if (!confirm('記録をぜんぶ消します。元に戻せません。先に「控えを保存」しましたか？')) return;
+  if (!confirm('このスマホの記録をぜんぶ消します（スプレッドシートの記録は消えません）。よいですか？')) return;
   records = []; save(KEY_REC, records);
   toast('消しました');
   renderSet();
@@ -744,6 +755,113 @@ $('set-sample').onclick = function () {
   renderSet();
 };
 
+/* ---------- スプレッドシートへの保存（GAS） ---------- */
+if (!conf.sync) conf.sync = { url: '', secret: '', lastAt: 0, lastMsg: '' };
+function isSample(r) { return String(r.line || '').indexOf('［見本］') === 0; }
+function markDirty(list) {
+  var d = load(KEY_DIRTY, []);
+  list.forEach(function (r) { if (!isSample(r) && d.indexOf(r.id) < 0) d.push(r.id); });
+  save(KEY_DIRTY, d); showCloud();
+}
+function markDeleted(id) {
+  var d = load(KEY_DIRTY, []).filter(function (x) { return x !== id; });
+  save(KEY_DIRTY, d);
+  if (id.indexOf('sample') === 0) { showCloud(); return; }
+  var g = load(KEY_DELETED, []);
+  if (g.indexOf(id) < 0) g.push(id);
+  save(KEY_DELETED, g); showCloud();
+}
+function pending() { return load(KEY_DIRTY, []).length + load(KEY_DELETED, []).length; }
+function showCloud() {
+  var el = $('cloud');
+  if (!conf.sync.url) { el.textContent = ''; return; }
+  var n = pending();
+  el.textContent = n ? '☁ 未送信 ' + n : '☁ ✓';
+  el.title = conf.sync.lastMsg || '';
+  if ($('sync-status')) $('sync-status').textContent = (n ? 'まだ送っていない記録：' + n + ' 件。' : 'ぜんぶ送ってあります。') +
+    (conf.sync.lastAt ? '　最後に送った時刻：' + new Date(conf.sync.lastAt).toLocaleString('ja-JP') : '') +
+    (conf.sync.lastMsg ? '　' + conf.sync.lastMsg : '');
+}
+async function gasCall(body) {
+  body.secret = conf.sync.secret;
+  var res = await fetch(conf.sync.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow' });
+  var t = await res.text(), j;
+  try { j = JSON.parse(t); } catch (e) { throw new Error('保存先から答えが読めません（許可がまだ・URL ちがい？）'); }
+  if (!j.ok) throw new Error(j.error || 'うまくいきませんでした');
+  return j;
+}
+var syncing = false, syncTimer = null;
+function syncSoon(ms) { clearTimeout(syncTimer); syncTimer = setTimeout(function () { syncNow(false); }, ms || 1000); }
+async function syncNow(manual) {
+  if (!conf.sync.url || !conf.sync.secret) { if (manual) toast('先に保存先の URL と合言葉を入れてください'); return; }
+  if (syncing) return;
+  if (navigator.onLine === false) { if (manual) toast('電波がありません。あとで自動で送ります'); return; }
+  var dirty = load(KEY_DIRTY, []), deleted = load(KEY_DELETED, []);
+  var byId = {};
+  records.forEach(function (r) { byId[r.id] = r; });
+  var send = dirty.map(function (id) { return byId[id]; }).filter(function (r) { return r && !isSample(r); });
+  syncing = true;
+  if (manual) toast('送っています…');
+  try {
+    var c = JSON.parse(JSON.stringify(conf)); delete c.sync;   // URL と合言葉はシートに書かない
+    var j = await gasCall({ action: 'save', records: send, deleted: deleted, conf: c, lines: lines, app: APP_VERSION });
+    // 送っている間に増えた分は残す
+    save(KEY_DIRTY, load(KEY_DIRTY, []).filter(function (id) { return dirty.indexOf(id) < 0; }));
+    save(KEY_DELETED, load(KEY_DELETED, []).filter(function (id) { return deleted.indexOf(id) < 0; }));
+    conf.sync.lastAt = Date.now(); conf.sync.lastMsg = 'スプレッドシートの記録 ' + j.total + ' 件';
+    saveConf();
+    if (manual) toast('送りました（' + send.length + ' 件・シートは全部で ' + j.total + ' 件）');
+  } catch (err) {
+    conf.sync.lastMsg = '送れませんでした：' + err.message; saveConf();
+    if (manual) toast(conf.sync.lastMsg);
+  } finally { syncing = false; showCloud(); }
+}
+async function pullNow() {
+  if (!conf.sync.url || !conf.sync.secret) { toast('先に保存先の URL と合言葉を入れてください'); return; }
+  if (!confirm('スプレッドシートの記録をこのスマホに戻します（このスマホにない記録だけ足します）。よいですか？')) return;
+  toast('読んでいます…');
+  try {
+    var j = await gasCall({ action: 'pull' });
+    var have = {}, add = 0;
+    records.forEach(function (r) { have[r.id] = 1; });
+    (j.records || []).forEach(function (r) { if (r && r.id && !have[r.id]) { records.push(r); add++; } });
+    if (j.lines) Object.keys(j.lines).forEach(function (k) { if (!lines[k]) lines[k] = j.lines[k]; });
+    if (j.conf) {
+      Object.keys(j.conf.memo || {}).forEach(function (k) { if (!conf.memo[k] && j.conf.memo[k]) conf.memo[k] = j.conf.memo[k]; });
+      ['first', 'stations', 'sexes', 'ages', 'jobs', 'feats'].forEach(function (k) { if (j.conf[k] && (!records.length || add === records.length)) conf[k] = j.conf[k]; });
+    }
+    save(KEY_REC, records); save(KEY_LINES, lines); saveConf();
+    toast('スプレッドシートから ' + add + ' 件を戻しました');
+    renderSet();
+  } catch (err) { toast('戻せませんでした：' + err.message); }
+}
+/* 「つなぐ QR」：…/commute-seat/#setup=<URL と合言葉> で開くと設定に入る（# より後ろはサーバーへ送られない） */
+function readSetupHash() {
+  var m = location.hash.match(/setup=([^&]+)/);
+  if (!m) return;
+  try {
+    var b = m[1].replace(/-/g, '+').replace(/_/g, '/');
+    var d = JSON.parse(decodeURIComponent(escape(atob(b))));
+    if (d.u && d.s) {
+      conf.sync.url = d.u; conf.sync.secret = d.s; saveConf();
+      markDirty(records);
+      setTimeout(function () { toast('スプレッドシートにつなぎました'); syncNow(false); }, 400);
+    }
+  } catch (e) { toast('つなぐ QR が読めませんでした'); }
+  history.replaceState(null, '', location.pathname + location.search);
+}
+$('sync-url').addEventListener('change', function () {
+  var first = !conf.sync.url;
+  conf.sync.url = $('sync-url').value.trim(); saveConf();
+  if (first) markDirty(records);
+  showCloud();
+});
+$('sync-secret').addEventListener('change', function () { conf.sync.secret = $('sync-secret').value.trim(); saveConf(); });
+$('sync-now').onclick = function () { syncNow(true); };
+$('sync-pull').onclick = pullNow;
+window.addEventListener('online', function () { syncSoon(2000); });
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && pending()) syncSoon(1500); });
+
 /* ---------- 起動 ---------- */
 (function start() {
   save(KEY_LINES, lines); saveConf();
@@ -760,6 +878,9 @@ $('set-sample').onclick = function () {
     guessDefault();
   }
   refreshRec();
+  readSetupHash();
+  showCloud();
+  if (pending()) syncSoon(3000);
 })();
 
 AutoUpdate.start({
