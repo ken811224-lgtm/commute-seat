@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f6f5c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="通勤座席">
+<title>通勤座席メモ</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>🚃 通勤座席メモ <span id="ver"></span></h1>
+  <nav id="tabs">
+    <button data-tab="rec" class="on">記録</button>
+    <button data-tab="best">おすすめ</button>
+    <button data-tab="sum">集計</button>
+    <button data-tab="hist">履歴</button>
+    <button data-tab="set">設定</button>
+  </nav>
+</header>
+
+<main>
+<!-- ===== 記録 ===== -->
+<section id="tab-rec" class="tab on">
+  <div class="row2">
+    <label>日付<input type="date" id="r-date"></label>
+    <label>乗った時刻<input type="time" id="r-time"></label>
+  </div>
+  <label>路線<input id="r-line" list="dl-line" placeholder="例：〇〇線 上り"></label>
+  <label>乗る駅<input id="r-station" list="dl-station" placeholder="例：〇〇駅"></label>
+  <label>列車（発車時刻・種別）<input id="r-train" list="dl-train" placeholder="例：7:12 各停"></label>
+  <div id="r-recent-trains" class="chips"></div>
+
+  <div id="r-hint" class="hint"></div>
+
+  <h2>号車 <small id="r-carnote"></small></h2>
+  <div id="r-cars" class="grid"></div>
+  <h2>ドア <small>（進行方向の前から 1・2・3…）</small></h2>
+  <div id="r-doors" class="grid"></div>
+
+  <h2>座れた？</h2>
+  <div class="result3">
+    <button data-res="now">🪑<br>すぐ座れた</button>
+    <button data-res="later">⏳<br>途中で座れた</button>
+    <button data-res="stood">🧍<br>座れなかった</button>
+  </div>
+  <div id="r-laterbox" class="hidden">
+    <h2>何駅目で座れた？</h2>
+    <div id="r-later" class="grid"></div>
+  </div>
+
+  <h2>混み具合 <small>（任意）</small></h2>
+  <div id="r-crowd" class="grid g4">
+    <button data-v="1">ガラガラ</button>
+    <button data-v="2">ふつう</button>
+    <button data-v="3">混む</button>
+    <button data-v="4">すし詰め</button>
+  </div>
+  <label>メモ <small>（任意）</small><input id="r-memo" placeholder="例：前の駅で降りる人が多い"></label>
+
+  <button id="r-save" class="big">記録する</button>
+</section>
+
+<!-- ===== おすすめ ===== -->
+<section id="tab-best" class="tab">
+  <p class="note">列車を選ぶと、座りやすい乗り口の順に出ます。記録が少ない乗り口は控えめに点をつけます。</p>
+  <label>路線<select id="b-line"></select></label>
+  <label>乗る駅<select id="b-station"></select></label>
+  <label>列車<select id="b-train"></select></label>
+  <label class="inline"><input type="checkbox" id="b-weekday" checked> 平日の記録だけ</label>
+  <div id="b-out"></div>
+</section>
+
+<!-- ===== 集計 ===== -->
+<section id="tab-sum" class="tab">
+  <label>路線<select id="s-line"></select></label>
+  <label>乗る駅<select id="s-station"></select></label>
+  <label>列車<select id="s-train"></select></label>
+  <label>曜日
+    <select id="s-dow">
+      <option value="">すべて</option><option value="wd">平日</option>
+      <option value="1">月</option><option value="2">火</option><option value="3">水</option>
+      <option value="4">木</option><option value="5">金</option><option value="6">土</option><option value="0">日</option>
+    </select>
+  </label>
+  <div id="s-out"></div>
+</section>
+
+<!-- ===== 履歴 ===== -->
+<section id="tab-hist" class="tab">
+  <div id="h-out"></div>
+</section>
+
+<!-- ===== 設定 ===== -->
+<section id="tab-set" class="tab">
+  <h2>路線ごとの両数・ドアの数</h2>
+  <p class="note">路線の名前は記録で使ったものが出ます。1 号車がどちら寄りかもメモできます。</p>
+  <div id="set-lines"></div>
+  <h2>データの控え</h2>
+  <p class="note">データはこのスマホの中だけにあります。機種変更の前などに控えを保存してください。</p>
+  <button id="set-export">控えを保存（JSON）</button>
+  <label class="filebtn">控えから戻す<input type="file" id="set-import" accept=".json,application/json"></label>
+  <h2>試しのデータ</h2>
+  <button id="set-sample">見本のデータを入れる</button>
+  <button id="set-clear" class="danger">ぜんぶ消す</button>
+</section>
+</main>
+
+<datalist id="dl-line"></datalist>
+<datalist id="dl-station"></datalist>
+<datalist id="dl-train"></datalist>
+<div id="toast"></div>
+
+<script src="auto-update.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
