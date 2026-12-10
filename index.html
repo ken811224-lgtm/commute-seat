@@ -19,6 +19,7 @@
     <button data-tab="rec" class="on">記録</button>
     <button data-tab="best">おすすめ</button>
     <button data-tab="sum">集計</button>
+    <button data-tab="sta">駅</button>
     <button data-tab="hist">履歴</button>
     <button data-tab="set">設定</button>
   </nav>
@@ -31,10 +32,14 @@
     <label>日付<input type="date" id="r-date"></label>
     <label>乗った時刻<input type="time" id="r-time"></label>
   </div>
-  <label>路線<input id="r-line" list="dl-line" placeholder="例：〇〇線 上り"></label>
-  <label>乗る駅<input id="r-station" list="dl-station" placeholder="例：〇〇駅"></label>
-  <label>列車（発車時刻・種別）<input id="r-train" list="dl-train" placeholder="例：7:12 各停"></label>
+  <h2>曜日</h2>
+  <div id="r-dow" class="grid g7"></div>
+  <label>路線<input id="r-line" list="dl-line" placeholder="例：東武スカイツリーライン 上り"></label>
+  <label>列車（発車時刻・種別）<input id="r-train" list="dl-train" placeholder="例：7:12 急行"></label>
   <div id="r-recent-trains" class="chips"></div>
+
+  <h2>乗る駅</h2>
+  <div id="r-station" class="grid g3"></div>
 
   <div id="r-hint" class="hint"></div>
 
@@ -50,8 +55,25 @@
     <button data-res="stood">🧍<br>座れなかった</button>
   </div>
   <div id="r-laterbox" class="hidden">
-    <h2>何駅目で座れた？</h2>
-    <div id="r-later" class="grid"></div>
+    <h2>どの駅から座れた？ <small>（その駅を出るときに座れていた駅）</small></h2>
+    <div id="r-seatat" class="grid g3"></div>
+  </div>
+
+  <!-- 降りた人 -->
+  <div class="offbox">
+    <h2>👤 途中で降りた人 <small>（見かけたら。何人でも）</small></h2>
+    <p class="note">座っていた人が降りたら、号車・近いドア・どんな人・降りた駅を選んで［＋足す］。号車は自分の号車が入っています。</p>
+    <div class="sub">号車</div>
+    <div id="o-cars" class="grid"></div>
+    <div class="sub">近いドア <small>（席がどのドアのそばか・任意）</small></div>
+    <div id="o-doors" class="grid"></div>
+    <div class="sub">どんな人</div>
+    <div id="o-who" class="chips"></div>
+    <div class="sub">降りた駅</div>
+    <div id="o-station" class="grid g3"></div>
+    <input id="o-memo" placeholder="特徴（任意）例：黒いリュック・毎朝見る人">
+    <button id="o-add" class="addbtn">＋足す</button>
+    <div id="o-list"></div>
   </div>
 
   <h2>混み具合 <small>（任意）</small></h2>
@@ -61,14 +83,15 @@
     <button data-v="3">混む</button>
     <button data-v="4">すし詰め</button>
   </div>
-  <label>メモ <small>（任意）</small><input id="r-memo" placeholder="例：前の駅で降りる人が多い"></label>
+  <label>メモ <small>（任意）</small><input id="r-memo" placeholder="例：北千住で大勢降りた"></label>
 
   <button id="r-save" class="big">記録する</button>
+  <p class="note">入れている途中のものはスマホにしまわれます。アプリを閉じても消えません。</p>
 </section>
 
 <!-- ===== おすすめ ===== -->
 <section id="tab-best" class="tab">
-  <p class="note">列車を選ぶと、座りやすい乗り口の順に出ます。記録が少ない乗り口は控えめに点をつけます。</p>
+  <p class="note">列車と乗る駅を選ぶと、座りやすい乗り口の順に出ます。記録が少ない乗り口は控えめに点をつけます。</p>
   <label>路線<select id="b-line"></select></label>
   <label>乗る駅<select id="b-station"></select></label>
   <label>列車<select id="b-train"></select></label>
@@ -91,6 +114,12 @@
   <div id="s-out"></div>
 </section>
 
+<!-- ===== 駅 ===== -->
+<section id="tab-sta" class="tab">
+  <p class="note">上り電車の駅ごとの特ちょう。上の段は東武・東京メトロの公式ページから読めたこと、下の段は記録から出したこと。号車と階段の位置は公式ページでは図（画像）だけなので、見たら［自分のメモ］に書いてください。</p>
+  <div id="sta-out"></div>
+</section>
+
 <!-- ===== 履歴 ===== -->
 <section id="tab-hist" class="tab">
   <div id="h-out"></div>
@@ -98,8 +127,20 @@
 
 <!-- ===== 設定 ===== -->
 <section id="tab-set" class="tab">
+  <h2>駅（上り電車の止まる順）</h2>
+  <p class="note">「、」で区切って入れます。乗る駅・座れた駅・降りた駅のボタンになります。</p>
+  <input id="set-stations">
+  <h2>1 号車の向き</h2>
+  <p class="note">上り電車で 1 号車が先頭か最後尾か。決めると「駅」の画面で前寄り・後ろ寄りが号車で出ます。</p>
+  <select id="set-first">
+    <option value="">わからない</option>
+    <option value="front">1 号車が先頭（進行方向の前）</option>
+    <option value="rear">1 号車が最後尾</option>
+  </select>
+  <h2>「どんな人」の選択肢</h2>
+  <p class="note">「、」で区切って入れます。</p>
+  <input id="set-who">
   <h2>路線ごとの両数・ドアの数</h2>
-  <p class="note">路線の名前は記録で使ったものが出ます。1 号車がどちら寄りかもメモできます。</p>
   <div id="set-lines"></div>
   <h2>データの控え</h2>
   <p class="note">データはこのスマホの中だけにあります。機種変更の前などに控えを保存してください。</p>
@@ -112,11 +153,11 @@
 </main>
 
 <datalist id="dl-line"></datalist>
-<datalist id="dl-station"></datalist>
 <datalist id="dl-train"></datalist>
 <div id="toast"></div>
 
 <script src="auto-update.js"></script>
+<script src="stations.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

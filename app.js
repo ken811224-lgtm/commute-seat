@@ -1,10 +1,13 @@
-/* 通勤座席メモ：朝の電車で「どの列車の・何号車の・どのドアから乗れば座れたか」をためて、座りやすい乗り口を出す */
-var APP_VERSION = '1.0.0';
+/* 通勤座席メモ：朝の電車で「どの列車の・何号車の・どのドアから乗れば座れたか」「どこで誰が降りたか」をためて、座りやすい乗り口を出す */
+var APP_VERSION = '1.1.0';
 document.getElementById('ver').textContent = 'v' + APP_VERSION;
 
 var KEY_REC = 'commute-seat-records';
 var KEY_LINES = 'commute-seat-lines';
+var KEY_CONF = 'commute-seat-conf';
+var KEY_DRAFT = 'commute-seat-draft';
 var DOW = ['日', '月', '火', '水', '木', '金', '土'];
+var WHO_DEFAULT = ['会社員・男', '会社員・女', '学生', '高校生', '年配', '子連れ', 'その他'];
 
 function $(id) { return document.getElementById(id); }
 function load(k, d) { try { var v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } }
@@ -12,20 +15,41 @@ function save(k, v) { localStorage.setItem(k, JSON.stringify(v)); }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function pad(n) { return (n < 10 ? '0' : '') + n; }
 function toast(msg) { var t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(function () { t.classList.remove('show'); }, 2200); }
+function uniq(arr) { var o = {}, out = []; arr.forEach(function (v) { if (v && !o[v]) { o[v] = 1; out.push(v); } }); return out; }
+function splitList(s) { return uniq(String(s || '').split(/[、,，\s]+/).map(function (x) { return x.trim(); })); }
 
 var records = load(KEY_REC, []);
-var lines = load(KEY_LINES, {});      // { 路線名: { cars: 10, doors: 4, note: '1号車は〇〇寄り' } }
+var lines = load(KEY_LINES, {});      // { 路線名: { cars, doors, note } }
+var conf = load(KEY_CONF, {});        // { stations: [...], first: 'front'|'rear'|'', who: [...], memo: { 駅: '自分のメモ' } }
+if (!conf.stations || !conf.stations.length) conf.stations = STATION_DEFAULT.slice();
+if (!conf.who || !conf.who.length) conf.who = WHO_DEFAULT.slice();
+if (!conf.memo) conf.memo = {};
+if (!lines[LINE_DEFAULT]) lines[LINE_DEFAULT] = { cars: 10, doors: 4, note: '' };
+function saveConf() { save(KEY_CONF, conf); }
 
 function lineConf(name) {
   var c = lines[name] || {};
   return { cars: c.cars || 10, doors: c.doors || 4, note: c.note || '' };
 }
+function stIndex(s) { return conf.stations.indexOf(s); }
+/* その駅より先の駅（座れた駅・降りた駅に使う） */
+function stationsAfter(s, includeSelf) {
+  var i = stIndex(s);
+  if (i < 0) return conf.stations.slice();
+  return conf.stations.slice(includeSelf ? i : i + 1);
+}
 
 /* ---------- 点のつけ方 ----------
- * すぐ座れた 100 点、途中で座れた 80 点から 1 駅ごとに 10 点ずつ下げる（20 点まで）、座れなかった 0 点 */
+ * すぐ座れた 100 点、途中で座れた 80 点から 1 駅ごとに 10 点ずつ下げる（20 点まで）、座れなかった 0 点
+ * 「何駅目」は座れた駅と乗った駅の並びの差（v1.0.0 の記録は later をそのまま使う） */
+function laterCount(r) {
+  if (r.res !== 'later') return null;
+  if (r.seatAt) { var d = stIndex(r.seatAt) - stIndex(r.station); if (stIndex(r.seatAt) >= 0 && stIndex(r.station) >= 0 && d > 0) return d; }
+  return r.later || 1;
+}
 function score(r) {
   if (r.res === 'now') return 100;
-  if (r.res === 'later') return Math.max(20, 80 - 10 * ((r.later || 1) - 1));
+  if (r.res === 'later') return Math.max(20, 80 - 10 * (laterCount(r) - 1));
   return 0;
 }
 function trainMinutes(t) {
@@ -37,23 +61,29 @@ function sortTrains(a, b) {
   if (x != null && y != null && x !== y) return x - y;
   return a < b ? -1 : a > b ? 1 : 0;
 }
-function uniq(arr) { var o = {}, out = []; arr.forEach(function (v) { if (v && !o[v]) { o[v] = 1; out.push(v); } }); return out; }
+function sortStations(a, b) {
+  var x = stIndex(a), y = stIndex(b);
+  if (x < 0) x = 99; if (y < 0) y = 99;
+  return x - y || (a < b ? -1 : 1);
+}
 
 /* 乗り口ごとにまとめる。点は記録が少ないと全体の平均に寄せる（1〜2 回のまぐれで 1 位にならないように） */
 function aggregate(recs) {
   var g = {}, total = 0;
   recs.forEach(function (r) {
     var k = r.car + '-' + r.door;
-    var a = g[k] || (g[k] = { car: r.car, door: r.door, n: 0, now: 0, later: 0, stood: 0, sum: 0, laterSum: 0 });
+    var a = g[k] || (g[k] = { car: r.car, door: r.door, n: 0, now: 0, later: 0, stood: 0, sum: 0, laterSum: 0, seatAt: {} });
     a.n++; a[r.res]++; a.sum += score(r); total += score(r);
-    if (r.res === 'later') a.laterSum += (r.later || 1);
+    if (r.res === 'later') {
+      a.laterSum += laterCount(r);
+      if (r.seatAt) a.seatAt[r.seatAt] = (a.seatAt[r.seatAt] || 0) + 1;
+    }
   });
   var avgAll = recs.length ? total / recs.length : 50, M = 4;
   return Object.keys(g).map(function (k) {
     var a = g[k];
     a.avg = a.sum / a.n;
     a.adj = (a.sum + avgAll * M) / (a.n + M);
-    a.seatRate = (a.now + a.later) / a.n;
     a.laterAvg = a.later ? a.laterSum / a.later : null;
     return a;
   }).sort(function (x, y) { return y.adj - x.adj || y.n - x.n; });
@@ -69,6 +99,16 @@ function filterRecs(line, station, train, dow) {
     return true;
   });
 }
+/* 記録についている「降りた人」をぜんぶ平らに（日付・列車つき） */
+function allOffs(recs) {
+  var out = [];
+  recs.forEach(function (r) {
+    (r.offs || []).forEach(function (o) {
+      out.push({ car: o.car, door: o.door, who: o.who, station: o.station, memo: o.memo, train: r.train, from: r.station, date: r.date, dow: r.dow, line: r.line });
+    });
+  });
+  return out;
+}
 
 /* ---------- タブ ---------- */
 var curTab = 'rec';
@@ -81,6 +121,7 @@ function showTab(t) {
   document.querySelectorAll('.tab').forEach(function (s) { s.classList.toggle('on', s.id === 'tab-' + t); });
   if (t === 'best') renderBest();
   if (t === 'sum') renderSum();
+  if (t === 'sta') renderSta();
   if (t === 'hist') renderHist();
   if (t === 'set') renderSet();
   if (t === 'rec') refreshRec();
@@ -88,17 +129,29 @@ function showTab(t) {
 }
 
 /* ---------- 記録 ---------- */
-var sel = { car: null, door: null, res: null, later: null, crowd: null };
+function emptySel() {
+  return { station: null, dow: null, car: null, door: null, res: null, seatAt: null, crowd: null, offs: [],
+    o: { car: null, door: null, who: null, station: null } };
+}
+var sel = emptySel();
+
+function saveDraft() {
+  save(KEY_DRAFT, { sel: sel, line: $('r-line').value, train: $('r-train').value, memo: $('r-memo').value,
+    omemo: $('o-memo').value, date: $('r-date').value, time: $('r-time').value, at: Date.now() });
+}
+function busy() { return !!(sel.car || sel.res || sel.offs.length); }
 
 function setNow() {
   var d = new Date();
   $('r-date').value = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
   $('r-time').value = pad(d.getHours()) + ':' + pad(d.getMinutes());
+  sel.dow = d.getDay();
 }
 
 /* 開いたとき：いまの時刻にいちばん近い、よく乗る列車を入れておく */
 function guessDefault() {
-  if (!records.length) return;
+  $('r-line').value = LINE_DEFAULT;
+  if (!records.length) { sel.station = conf.stations[0]; return; }
   var d = new Date(), now = d.getHours() * 60 + d.getMinutes();
   var cnt = {};
   records.forEach(function (r) {
@@ -112,19 +165,16 @@ function guessDefault() {
     var v = cnt[k] - diff / 10;
     if (v > bestVal) { bestVal = v; best = p; }
   });
-  if (best) { $('r-line').value = best[0]; $('r-station').value = best[1]; $('r-train').value = best[2]; }
+  if (best) { $('r-line').value = best[0]; sel.station = best[1]; $('r-train').value = best[2]; }
 }
 
 function fillDatalists() {
-  var line = $('r-line').value.trim(), st = $('r-station').value.trim();
+  var line = $('r-line').value.trim();
   $('dl-line').innerHTML = uniq(records.map(function (r) { return r.line; }).concat(Object.keys(lines)))
     .map(function (v) { return '<option value="' + esc(v) + '">'; }).join('');
-  $('dl-station').innerHTML = uniq(records.filter(function (r) { return !line || r.line === line; }).map(function (r) { return r.station; }))
-    .map(function (v) { return '<option value="' + esc(v) + '">'; }).join('');
-  var trains = uniq(records.filter(function (r) { return (!line || r.line === line) && (!st || r.station === st); })
+  var trains = uniq(records.filter(function (r) { return (!line || r.line === line) && (!sel.station || r.station === sel.station); })
     .map(function (r) { return r.train; })).sort(sortTrains);
   $('dl-train').innerHTML = trains.map(function (v) { return '<option value="' + esc(v) + '">'; }).join('');
-  // よく乗る列車をボタンで（最大 6 本）
   $('r-recent-trains').innerHTML = trains.slice(0, 6).map(function (v) {
     return '<button type="button" data-t="' + esc(v) + '">' + esc(v) + '</button>';
   }).join('');
@@ -133,14 +183,16 @@ function fillDatalists() {
   });
 }
 
-function buildGrid(el, n, cur, label, onPick) {
-  var h = '';
-  for (var i = 1; i <= n; i++) h += '<button type="button" data-v="' + i + '"' + (cur === i ? ' class="on"' : '') + '>' + i + (label || '') + '</button>';
-  el.innerHTML = h;
-  el.querySelectorAll('button').forEach(function (b) {
-    b.onclick = function () { onPick(+b.dataset.v); };
+/* ボタンの並び。values は数か文字の配列 */
+function buildButtons(el, values, cur, label, onPick) {
+  el.innerHTML = values.map(function (v) {
+    return '<button type="button" data-v="' + esc(v) + '"' + (String(cur) === String(v) ? ' class="on"' : '') + '>' + esc(v) + (label || '') + '</button>';
+  }).join('');
+  el.querySelectorAll('button').forEach(function (b, i) {
+    b.onclick = function () { onPick(values[i]); };
   });
 }
+function nums(n) { var a = []; for (var i = 1; i <= n; i++) a.push(i); return a; }
 
 function refreshRec() {
   var line = $('r-line').value.trim();
@@ -148,24 +200,48 @@ function refreshRec() {
   if (sel.car > c.cars) sel.car = null;
   if (sel.door > c.doors) sel.door = null;
   $('r-carnote').textContent = c.note ? '（' + c.note + '）' : '';
-  buildGrid($('r-cars'), c.cars, sel.car, '', function (v) { sel.car = v; refreshRec(); });
+  buildButtons($('r-dow'), DOW.map(function (x, i) { return i; }).slice(1).concat([0]).map(function (i) { return DOW[i]; }),
+    sel.dow == null ? '' : DOW[sel.dow], '', function (v) { sel.dow = DOW.indexOf(v); refreshRec(); });
+  buildButtons($('r-station'), conf.stations, sel.station, '', function (v) {
+    sel.station = v;
+    if (sel.seatAt && stIndex(sel.seatAt) <= stIndex(v)) sel.seatAt = null;
+    refreshRec();
+  });
+  buildButtons($('r-cars'), nums(c.cars), sel.car, '', function (v) { sel.car = v; refreshRec(); });
   $('r-doors').style.gridTemplateColumns = 'repeat(' + Math.min(c.doors, 5) + ', 1fr)';
-  buildGrid($('r-doors'), c.doors, sel.door, '', function (v) { sel.door = v; refreshRec(); });
-  buildGrid($('r-later'), 10, sel.later, '駅', function (v) { sel.later = v; refreshRec(); });
+  buildButtons($('r-doors'), nums(c.doors), sel.door, '', function (v) { sel.door = v; refreshRec(); });
+  buildButtons($('r-seatat'), stationsAfter(sel.station, false), sel.seatAt, '', function (v) { sel.seatAt = v; refreshRec(); });
   document.querySelectorAll('.result3 button').forEach(function (b) { b.classList.toggle('on', b.dataset.res === sel.res); });
   $('r-laterbox').classList.toggle('hidden', sel.res !== 'later');
   document.querySelectorAll('#r-crowd button').forEach(function (b) { b.classList.toggle('on', +b.dataset.v === sel.crowd); });
+
+  // 降りた人
+  var o = sel.o;
+  buildButtons($('o-cars'), nums(c.cars), o.car || sel.car, '', function (v) { o.car = v; refreshRec(); });
+  $('o-doors').style.gridTemplateColumns = 'repeat(' + Math.min(c.doors, 5) + ', 1fr)';
+  buildButtons($('o-doors'), nums(c.doors), o.door, '', function (v) { o.door = o.door === v ? null : v; refreshRec(); });
+  buildButtons($('o-who'), conf.who, o.who, '', function (v) { o.who = v; refreshRec(); });
+  buildButtons($('o-station'), stationsAfter(sel.station, false), o.station, '', function (v) { o.station = v; refreshRec(); });
+  $('o-list').innerHTML = sel.offs.map(function (x, i) {
+    return '<div class="hrow"><button class="del" data-i="' + i + '">×</button><div>' + x.car + '号車' + (x.door ? '・' + x.door + 'ドアのそば' : '') +
+      '　<b>' + esc(x.who) + '</b>　→ ' + esc(x.station) + 'で降りた' + (x.memo ? '<div class="when">' + esc(x.memo) + '</div>' : '') + '</div></div>';
+  }).join('');
+  $('o-list').querySelectorAll('.del').forEach(function (b) {
+    b.onclick = function () { sel.offs.splice(+b.dataset.i, 1); refreshRec(); };
+  });
+
   fillDatalists();
   renderHint();
+  saveDraft();
 }
 
 /* 記録の画面にも、その列車のおすすめを小さく出す（押すと号車・ドアが入る） */
 function renderHint() {
-  var line = $('r-line').value.trim(), st = $('r-station').value.trim(), tr = $('r-train').value.trim();
+  var line = $('r-line').value.trim(), st = sel.station, tr = $('r-train').value.trim();
   var box = $('r-hint');
   if (!line || !st || !tr) { box.innerHTML = ''; return; }
   var ag = aggregate(filterRecs(line, st, tr, ''));
-  if (!ag.length) { box.innerHTML = '<div class="card">この列車の記録はまだありません。</div>'; return; }
+  if (!ag.length) { box.innerHTML = '<div class="card">この列車・この駅からの記録はまだありません。</div>'; return; }
   box.innerHTML = '<div class="card">この列車のおすすめ：' + ag.slice(0, 3).map(function (a) {
     return '<button type="button" data-c="' + a.car + '" data-d="' + a.door + '">' + a.car + '号車 ' + a.door + 'ドア（' + (a.now + a.later) + '/' + a.n + '）</button>';
   }).join('') + '</div>';
@@ -175,64 +251,101 @@ function renderHint() {
 }
 
 document.querySelectorAll('.result3 button').forEach(function (b) {
-  b.onclick = function () { sel.res = b.dataset.res; if (sel.res !== 'later') sel.later = null; refreshRec(); };
+  b.onclick = function () { sel.res = b.dataset.res; if (sel.res !== 'later') sel.seatAt = null; refreshRec(); };
 });
 document.querySelectorAll('#r-crowd button').forEach(function (b) {
   b.onclick = function () { var v = +b.dataset.v; sel.crowd = sel.crowd === v ? null : v; refreshRec(); };
 });
-['r-line', 'r-station', 'r-train'].forEach(function (id) {
-  $(id).addEventListener('change', refreshRec);
+['r-line', 'r-train'].forEach(function (id) { $(id).addEventListener('change', refreshRec); });
+['r-memo', 'o-memo', 'r-time'].forEach(function (id) { $(id).addEventListener('change', saveDraft); });
+$('r-date').addEventListener('change', function () {
+  if ($('r-date').value) sel.dow = new Date($('r-date').value + 'T00:00:00').getDay();
+  refreshRec();
 });
 
+$('o-add').onclick = function () {
+  var o = sel.o, car = o.car || sel.car, miss = [];
+  if (!car) miss.push('号車');
+  if (!o.who) miss.push('どんな人');
+  if (!o.station) miss.push('降りた駅');
+  if (miss.length) { toast('まだ選んでいません：' + miss.join('・')); return; }
+  sel.offs.push({ car: car, door: o.door, who: o.who, station: o.station, memo: $('o-memo').value.trim() });
+  // 同じ号車で続けて入れることが多いので号車は残す
+  sel.o = { car: o.car, door: null, who: null, station: null };
+  $('o-memo').value = '';
+  refreshRec();
+  toast('降りた人を足しました（' + sel.offs.length + ' 人）');
+};
+
 $('r-save').onclick = function () {
-  var line = $('r-line').value.trim(), st = $('r-station').value.trim(), tr = $('r-train').value.trim();
+  var line = $('r-line').value.trim(), tr = $('r-train').value.trim();
   var miss = [];
   if (!line) miss.push('路線');
-  if (!st) miss.push('乗る駅');
   if (!tr) miss.push('列車');
+  if (!sel.station) miss.push('乗る駅');
   if (!sel.car) miss.push('号車');
   if (!sel.door) miss.push('ドア');
   if (!sel.res) miss.push('座れたか');
-  if (sel.res === 'later' && !sel.later) miss.push('何駅目');
+  if (sel.res === 'later' && !sel.seatAt) miss.push('どの駅から座れた');
   if (miss.length) { toast('まだ選んでいません：' + miss.join('・')); return; }
-  var date = $('r-date').value, dt = new Date(date + 'T00:00:00');
-  records.push({
+  var date = $('r-date').value;
+  var r = {
     id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-    date: date, dow: dt.getDay(), time: $('r-time').value,
-    line: line, station: st, train: tr, car: sel.car, door: sel.door,
-    res: sel.res, later: sel.res === 'later' ? sel.later : null,
-    crowd: sel.crowd, memo: $('r-memo').value.trim()
-  });
+    date: date, dow: sel.dow != null ? sel.dow : new Date(date + 'T00:00:00').getDay(), time: $('r-time').value,
+    line: line, station: sel.station, train: tr, car: sel.car, door: sel.door,
+    res: sel.res, seatAt: sel.res === 'now' ? sel.station : sel.res === 'later' ? sel.seatAt : null,
+    crowd: sel.crowd, memo: $('r-memo').value.trim(), offs: sel.offs.slice()
+  };
+  r.later = laterCount(r);
+  records.push(r);
   save(KEY_REC, records);
-  // 路線・駅・列車はそのまま残す（明日も同じのに乗ることが多いので）。号車・結果は空にする
-  sel = { car: null, door: null, res: null, later: null, crowd: null };
-  $('r-memo').value = '';
+  // 路線・駅・列車はそのまま残す（明日も同じのに乗ることが多いので）。号車・結果・降りた人は空にする
+  var st = sel.station;
+  sel = emptySel(); sel.station = st;
+  $('r-memo').value = ''; $('o-memo').value = '';
   setNow();
   refreshRec();
+  localStorage.removeItem(KEY_DRAFT);
   toast('記録しました（' + records.length + ' 件目）');
   window.scrollTo(0, 0);
 };
 
 /* ---------- おすすめ・集計で使う選択欄 ---------- */
-function fillSelect(el, values, keep, allLabel) {
-  var cur = keep != null ? keep : el.value;
+function fillSelect(el, values, allLabel) {
+  var cur = el.value;
   el.innerHTML = (allLabel ? '<option value="">' + allLabel + '</option>' : '') +
     values.map(function (v) { return '<option' + (v === cur ? ' selected' : '') + '>' + esc(v) + '</option>'; }).join('');
   if (!allLabel && values.length && values.indexOf(cur) < 0) el.value = values[0];
 }
 function chainSelects(p, allLabel) {
   var L = $(p + '-line'), S = $(p + '-station'), T = $(p + '-train');
-  fillSelect(L, uniq(records.map(function (r) { return r.line; })), null, allLabel);
-  fillSelect(S, uniq(records.filter(function (r) { return !L.value || r.line === L.value; }).map(function (r) { return r.station; })), null, allLabel);
+  fillSelect(L, uniq(records.map(function (r) { return r.line; })), allLabel);
+  fillSelect(S, uniq(records.filter(function (r) { return !L.value || r.line === L.value; }).map(function (r) { return r.station; })).sort(sortStations), allLabel);
   fillSelect(T, uniq(records.filter(function (r) { return (!L.value || r.line === L.value) && (!S.value || r.station === S.value); })
-    .map(function (r) { return r.train; })).sort(sortTrains), null, allLabel);
+    .map(function (r) { return r.train; })).sort(sortTrains), allLabel);
+}
+
+/* 号車ごとに「乗った駅より先で座っていた人が降りた」数 */
+function offsByCar(offs, fromStation) {
+  var m = {};
+  offs.forEach(function (o) {
+    if (fromStation && stIndex(o.station) <= stIndex(fromStation)) return;
+    var c = m[o.car] || (m[o.car] = { car: o.car, n: 0, st: {} });
+    c.n++; c.st[o.station] = (c.st[o.station] || 0) + 1;
+  });
+  return Object.keys(m).map(function (k) { return m[k]; }).sort(function (a, b) { return b.n - a.n; });
+}
+function topStations(stMap, k) {
+  return Object.keys(stMap).sort(function (a, b) { return stMap[b] - stMap[a]; }).slice(0, k || 3)
+    .map(function (s) { return s + ' ' + stMap[s]; }).join('・');
 }
 
 /* ---------- おすすめ ---------- */
 function renderBest() {
   if (!records.length) { $('b-out').innerHTML = '<p class="note">まだ記録がありません。「記録」から入れてください。</p>'; return; }
   chainSelects('b', null);
-  var recs = filterRecs($('b-line').value, $('b-station').value, $('b-train').value, $('b-weekday').checked ? 'wd' : '');
+  var st = $('b-station').value;
+  var recs = filterRecs($('b-line').value, st, $('b-train').value, $('b-weekday').checked ? 'wd' : '');
   var ag = aggregate(recs);
   var c = lineConf($('b-line').value);
   var h = '<p class="note">この列車の記録 ' + recs.length + ' 件' + (c.note ? '　／　' + esc(c.note) : '') + '</p>';
@@ -240,11 +353,21 @@ function renderBest() {
   ag.slice(0, 5).forEach(function (a, i) {
     h += '<div class="rank' + (i === 0 ? ' top' : '') + '"><div class="no">' + (i + 1) + '</div><div style="flex:1">' +
       '<div class="pos">' + a.car + '号車 ' + a.door + 'ドア</div>' +
-      '<div class="det">' + a.n + '回のうち すぐ ' + a.now + '・途中 ' + a.later + (a.laterAvg ? '（平均 ' + a.laterAvg.toFixed(1) + ' 駅目）' : '') + '・立ち ' + a.stood +
+      '<div class="det">' + a.n + '回のうち すぐ ' + a.now + '・途中 ' + a.later + '・立ち ' + a.stood +
       (a.n < 3 ? '　<b>※記録が少なめ</b>' : '') + '</div>' +
+      (a.later ? '<div class="det">座れた駅：' + esc(topStations(a.seatAt)) + (a.laterAvg ? '（平均 ' + a.laterAvg.toFixed(1) + ' 駅目）' : '') + '</div>' : '') +
       '<div class="bar"><i style="width:' + Math.round(a.adj) + '%"></i></div></div></div>';
   });
-  // まだ試していない乗り口（記録が少ないうちは、ためしに乗ってみると集計が育つ）
+  // 降りる人が多い号車（同じ列車の記録から。同じ列車で足りなければ全部の記録から）
+  var offs = allOffs(recs), scope = 'この列車';
+  if (offs.length < 5) { offs = allOffs(filterRecs($('b-line').value, '', '', '')); scope = 'すべての列車'; }
+  var bc = offsByCar(offs, st);
+  if (bc.length) {
+    h += '<h2>途中で席が空きやすい号車 <small>（' + scope + '・' + esc(st) + 'より先で降りた人）</small></h2>' +
+      '<table class="list"><tr><th>号車</th><th>降りた人</th><th>多い駅</th></tr>' +
+      bc.slice(0, 5).map(function (x) { return '<tr><td>' + x.car + '号車</td><td>' + x.n + '人</td><td>' + esc(topStations(x.st)) + '</td></tr>'; }).join('') + '</table>';
+  }
+  // まだ試していない乗り口
   var tried = {};
   ag.forEach(function (a) { tried[a.car + '-' + a.door] = 1; });
   var untried = [];
@@ -260,9 +383,12 @@ function renderBest() {
 
 /* ---------- 集計 ---------- */
 function heatColor(v) {
-  // 0 点＝薄い赤 → 100 点＝濃い緑
   var h = Math.round(v * 1.2), l = 88 - Math.round(v * 0.25);
   return 'hsl(' + h + ',55%,' + l + '%)';
+}
+function countColor(n, max) {
+  var t = max ? n / max : 0;
+  return 'hsl(200,60%,' + (95 - Math.round(t * 45)) + '%)';
 }
 function renderSum() {
   if (!records.length) { $('s-out').innerHTML = '<p class="note">まだ記録がありません。</p>'; return; }
@@ -275,8 +401,9 @@ function renderSum() {
     '<div><b>' + (recs.length ? Math.round(now / recs.length * 100) : 0) + '%</b><span>すぐ座れた</span></div>' +
     '<div><b>' + (recs.length ? Math.round((now + later) / recs.length * 100) : 0) + '%</b><span>どこかで座れた</span></div></div>';
 
+  var c = lineConf($('s-line').value || LINE_DEFAULT);
   if ($('s-line').value) {
-    var c = lineConf($('s-line').value), map = {};
+    var map = {};
     ag.forEach(function (a) { map[a.car + '-' + a.door] = a; });
     h += '<h2>号車 × ドア</h2><p class="legend">上の数＝点（100 が いつもすぐ座れた）、下＝回数。色が濃い緑ほど座りやすい。' + (c.note ? '<br>' + esc(c.note) : '') + '</p>';
     h += '<table class="heat"><tr><th>号車＼ドア</th>';
@@ -295,29 +422,126 @@ function renderSum() {
     h += '<p class="note">路線を選ぶと、号車 × ドアの表が出ます。</p>';
   }
 
-  // 列車ごとの座りやすさ
+  // どこから座れた
+  var seatSt = {}, seatN = 0;
+  recs.forEach(function (r) { if (r.res !== 'stood' && r.seatAt) { seatSt[r.seatAt] = (seatSt[r.seatAt] || 0) + 1; seatN++; } });
+  if (seatN) {
+    h += '<h2>どの駅から座れたか</h2><table class="list"><tr><th>駅</th><th>回数</th><th>割合</th></tr>' +
+      Object.keys(seatSt).sort(sortStations).map(function (s) {
+        return '<tr><td>' + esc(s) + (recs.some(function (r) { return r.station === s && r.seatAt === s; }) ? '' : '') + '</td><td>' + seatSt[s] + '</td><td>' + Math.round(seatSt[s] / seatN * 100) + '%</td></tr>';
+      }).join('') + '</table><p class="legend">乗った駅＝すぐ座れた回も入っています。</p>';
+  }
+
+  // 降りた人：駅 × 号車
+  var offs = allOffs(recs);
+  if (offs.length) {
+    var grid = {}, max = 0, sts = uniq(offs.map(function (o) { return o.station; })).sort(sortStations);
+    offs.forEach(function (o) { var k = o.station + '|' + o.car; grid[k] = (grid[k] || 0) + 1; if (grid[k] > max) max = grid[k]; });
+    h += '<h2>降りた人（駅 × 号車）</h2><p class="legend">数＝座っていて降りた人。青が濃いほど多い。全 ' + offs.length + ' 人。</p>' +
+      '<div class="scrollx"><table class="heat"><tr><th>駅＼号車</th>';
+    for (car = 1; car <= c.cars; car++) h += '<th>' + car + '</th>';
+    h += '<th>計</th></tr>';
+    sts.forEach(function (s) {
+      var tot = 0;
+      h += '<tr><th>' + esc(s) + '</th>';
+      for (car = 1; car <= c.cars; car++) {
+        var n = grid[s + '|' + car] || 0; tot += n;
+        h += n ? '<td style="background:' + countColor(n, max) + '"><b>' + n + '</b></td>' : '<td class="none">・</td>';
+      }
+      h += '<th>' + tot + '</th></tr>';
+    });
+    h += '</table></div>';
+
+    // どんな人がどこで降りる
+    var whoMap = {};
+    offs.forEach(function (o) { var w = whoMap[o.who] || (whoMap[o.who] = { n: 0, st: {}, car: {} }); w.n++; w.st[o.station] = (w.st[o.station] || 0) + 1; w.car[o.car + '号車'] = (w.car[o.car + '号車'] || 0) + 1; });
+    h += '<h2>どんな人が どこで降りる</h2><table class="list"><tr><th>人</th><th>人数</th><th>降りる駅</th><th>号車</th></tr>' +
+      Object.keys(whoMap).sort(function (a, b) { return whoMap[b].n - whoMap[a].n; }).map(function (w) {
+        return '<tr><td>' + esc(w) + '</td><td>' + whoMap[w].n + '</td><td>' + esc(topStations(whoMap[w].st)) + '</td><td>' + esc(topStations(whoMap[w].car, 2)) + '</td></tr>';
+      }).join('') + '</table>';
+
+    // 特徴メモがある人（毎朝見る人など）
+    var memos = offs.filter(function (o) { return o.memo; });
+    if (memos.length) {
+      h += '<h2>特徴を書いた人</h2><table class="list"><tr><th>特徴</th><th>号車</th><th>降りた駅</th><th>日</th></tr>' +
+        memos.slice(-30).reverse().map(function (o) { return '<tr><td>' + esc(o.memo) + '</td><td>' + o.car + '</td><td>' + esc(o.station) + '</td><td>' + esc(o.date.slice(5)) + '</td></tr>'; }).join('') + '</table>';
+    }
+  }
+
+  // 列車ごと
   var byTrain = {};
   recs.forEach(function (r) {
-    var k = r.line + '｜' + r.station + '｜' + r.train;
+    var k = r.station + '｜' + r.train;
     var t = byTrain[k] || (byTrain[k] = { k: k, train: r.train, n: 0, seat: 0, sum: 0 });
     t.n++; if (r.res !== 'stood') t.seat++; t.sum += score(r);
   });
   var tl = Object.keys(byTrain).map(function (k) { return byTrain[k]; }).sort(function (x, y) { return sortTrains(x.train, y.train); });
   if (tl.length > 1) {
-    h += '<h2>列車ごと</h2><table class="list"><tr><th>列車</th><th>回数</th><th>座れた</th><th>点</th></tr>' +
+    h += '<h2>列車ごと</h2><table class="list"><tr><th>乗る駅｜列車</th><th>回数</th><th>座れた</th><th>点</th></tr>' +
       tl.map(function (t) { return '<tr><td>' + esc(t.k) + '</td><td>' + t.n + '</td><td>' + Math.round(t.seat / t.n * 100) + '%</td><td>' + Math.round(t.sum / t.n) + '</td></tr>'; }).join('') + '</table>';
   }
 
   // 曜日ごと
-  var byDow = [0, 1, 2, 3, 4, 5, 6].map(function () { return { n: 0, sum: 0 }; });
-  recs.forEach(function (r) { byDow[r.dow].n++; byDow[r.dow].sum += score(r); });
-  h += '<h2>曜日ごと</h2><table class="list"><tr><th>曜日</th><th>回数</th><th>点</th></tr>' +
+  var byDow = [0, 1, 2, 3, 4, 5, 6].map(function () { return { n: 0, sum: 0, seat: 0 }; });
+  recs.forEach(function (r) { byDow[r.dow].n++; byDow[r.dow].sum += score(r); if (r.res !== 'stood') byDow[r.dow].seat++; });
+  h += '<h2>曜日ごと</h2><table class="list"><tr><th>曜日</th><th>回数</th><th>座れた</th><th>点</th></tr>' +
     [1, 2, 3, 4, 5, 6, 0].filter(function (i) { return byDow[i].n; }).map(function (i) {
-      return '<tr><td>' + DOW[i] + '</td><td>' + byDow[i].n + '</td><td>' + Math.round(byDow[i].sum / byDow[i].n) + '</td></tr>';
+      return '<tr><td>' + DOW[i] + '</td><td>' + byDow[i].n + '</td><td>' + Math.round(byDow[i].seat / byDow[i].n * 100) + '%</td><td>' + Math.round(byDow[i].sum / byDow[i].n) + '</td></tr>';
     }).join('') + '</table>';
   $('s-out').innerHTML = h;
 }
 ['s-line', 's-station', 's-train', 's-dow'].forEach(function (id) { $(id).addEventListener('change', renderSum); });
+
+/* ---------- 駅 ---------- */
+var POS = { front: '前寄り（渋谷寄り）', mid: '中央', rear: '後ろ寄り（押上・曳舟寄り）' };
+function posCars(pos, cars) {
+  if (!conf.first) return '';
+  var third = Math.round(cars / 3), a, b;
+  // 1 号車が先頭なら前寄り＝1〜3 号車あたり
+  if (pos === 'mid') { a = third + 1; b = cars - third; }
+  else if ((pos === 'front') === (conf.first === 'front')) { a = 1; b = third; }
+  else { a = cars - third + 1; b = cars; }
+  return '（' + a + '〜' + b + '号車あたり）';
+}
+function renderSta() {
+  var c = lineConf(LINE_DEFAULT), offs = allOffs(records);
+  $('sta-out').innerHTML = conf.stations.map(function (s, i) {
+    var info = (typeof STATION_INFO !== 'undefined' && STATION_INFO[s]) || null;
+    var h = '<div class="stacard"><div class="stahead"><span class="stano">' + (i + 1) + '</span>' + esc(s) + '</div>';
+    if (info) {
+      h += '<div class="official"><div class="tag">公式ページから</div>' +
+        '<div>🔁 乗り換え：' + esc(info.transfer) + '</div>' +
+        (info.riders ? '<div>👥 乗り降り：' + esc(info.riders) + '</div>' : '') +
+        info.facts.map(function (f) { return '<div>・' + esc(f) + '</div>'; }).join('') +
+        (info.stairs.length ? '<div class="sub">改札へのエスカレーター（ホームの位置）</div>' +
+          info.stairs.map(function (x) { return '<div>・' + POS[x.pos] + esc(posCars(x.pos, c.cars)) + '：' + esc(x.what) + '</div>'; }).join('') : '') +
+        '<div class="src"><a href="' + esc(info.src) + '" target="_blank" rel="noopener">出典のページ</a></div></div>';
+    }
+    // 記録から
+    var here = offs.filter(function (o) { return o.station === s; });
+    var seatHere = records.filter(function (r) { return r.res === 'later' && r.seatAt === s; }).length;
+    var board = records.filter(function (r) { return r.station === s; });
+    var mine = [];
+    if (board.length) {
+      var sat = board.filter(function (r) { return r.res === 'now'; }).length;
+      mine.push('ここから乗った ' + board.length + ' 回（すぐ座れた ' + Math.round(sat / board.length * 100) + '%）');
+    }
+    if (seatHere) mine.push('途中でここから座れた ' + seatHere + ' 回');
+    if (here.length) {
+      var bc = offsByCar(here);
+      mine.push('ここで降りた人 ' + here.length + ' 人：' + bc.slice(0, 3).map(function (x) { return x.car + '号車 ' + x.n; }).join('・'));
+      var wm = {};
+      here.forEach(function (o) { wm[o.who] = (wm[o.who] || 0) + 1; });
+      mine.push('降りた人：' + topStations(wm, 4));
+    }
+    h += '<div class="mine"><div class="tag">記録から</div>' + (mine.length ? mine.map(function (m) { return '<div>・' + esc(m) + '</div>'; }).join('') : '<div class="note">まだ記録がありません</div>') + '</div>';
+    h += '<label>自分のメモ <small>（例：階段は 5 号車・北千住で 3 号車の人がよく降りる）</small><textarea class="stamemo" data-s="' + esc(s) + '" rows="2">' + esc(conf.memo[s] || '') + '</textarea></label>';
+    return h + '</div>';
+  }).join('');
+  $('sta-out').querySelectorAll('.stamemo').forEach(function (t) {
+    t.addEventListener('change', function () { conf.memo[t.dataset.s] = t.value.trim(); saveConf(); toast('メモを保存しました'); });
+  });
+}
 
 /* ---------- 履歴 ---------- */
 var RES_LABEL = { now: '🪑すぐ座れた', later: '⏳途中で座れた', stood: '🧍座れなかった' };
@@ -327,9 +551,11 @@ function renderHist() {
   var list = records.slice().sort(function (a, b) { return (b.date + b.time) < (a.date + a.time) ? -1 : 1; });
   $('h-out').innerHTML = '<p class="note">' + list.length + ' 件（新しい順）</p>' + list.slice(0, 300).map(function (r) {
     return '<div class="hrow"><button class="del" data-id="' + r.id + '">×</button><div>' +
-      '<div class="when">' + esc(r.date) + '（' + DOW[r.dow] + '）' + esc(r.time) + '　' + esc(r.line) + '・' + esc(r.station) + '</div>' +
-      '<div><b>' + esc(r.train) + '</b>　' + r.car + '号車 ' + r.door + 'ドア　' + RES_LABEL[r.res] + (r.later ? '（' + r.later + '駅目）' : '') +
+      '<div class="when">' + esc(r.date) + '（' + DOW[r.dow] + '）' + esc(r.time) + '　' + esc(r.line) + '</div>' +
+      '<div><b>' + esc(r.station) + ' ' + esc(r.train) + '</b>　' + r.car + '号車 ' + r.door + 'ドア　' + RES_LABEL[r.res] +
+      (r.res === 'later' ? '（' + (r.seatAt ? esc(r.seatAt) + 'から' : laterCount(r) + '駅目') + '）' : '') +
       (r.crowd ? '　' + CROWD[r.crowd] : '') + '</div>' +
+      ((r.offs || []).length ? '<div class="when">降りた人：' + r.offs.map(function (o) { return o.car + '号車 ' + esc(o.who) + '→' + esc(o.station); }).join('、') + '</div>' : '') +
       (r.memo ? '<div class="when">' + esc(r.memo) + '</div>' : '') + '</div></div>';
   }).join('');
   $('h-out').querySelectorAll('.del').forEach(function (b) {
@@ -344,14 +570,16 @@ function renderHist() {
 
 /* ---------- 設定 ---------- */
 function renderSet() {
-  var names = uniq(records.map(function (r) { return r.line; }).concat(Object.keys(lines)));
-  if (!names.length) { $('set-lines').innerHTML = '<p class="note">記録を入れると、ここに路線が出ます。</p>'; return; }
+  $('set-stations').value = conf.stations.join('、');
+  $('set-who').value = conf.who.join('、');
+  $('set-first').value = conf.first || '';
+  var names = uniq(Object.keys(lines).concat(records.map(function (r) { return r.line; })));
   $('set-lines').innerHTML = names.map(function (n, i) {
     var c = lineConf(n);
     return '<div class="setline" data-i="' + i + '"><b>' + esc(n) + '</b><div class="row2">' +
       '<label>両数<input type="number" min="1" max="16" class="cars" value="' + c.cars + '"></label>' +
       '<label>1 両のドアの数<input type="number" min="1" max="6" class="doors" value="' + c.doors + '"></label></div>' +
-      '<label>メモ（例：1 号車は〇〇寄り・階段は 5 号車）<input class="note" value="' + esc(c.note) + '"></label></div>';
+      '<label>メモ（例：1 号車は〇〇寄り）<input class="note" value="' + esc(c.note) + '"></label></div>';
   }).join('');
   $('set-lines').querySelectorAll('.setline').forEach(function (box) {
     var n = names[+box.dataset.i];
@@ -368,11 +596,20 @@ function renderSet() {
     });
   });
 }
+$('set-stations').addEventListener('change', function () {
+  var v = splitList($('set-stations').value);
+  conf.stations = v.length ? v : STATION_DEFAULT.slice(); saveConf(); renderSet(); toast('駅を保存しました');
+});
+$('set-who').addEventListener('change', function () {
+  var v = splitList($('set-who').value);
+  conf.who = v.length ? v : WHO_DEFAULT.slice(); saveConf(); renderSet(); toast('保存しました');
+});
+$('set-first').addEventListener('change', function () { conf.first = $('set-first').value; saveConf(); toast('保存しました'); });
 
 $('set-export').onclick = function () {
   var d = new Date();
   var name = '通勤座席メモ_' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '.json';
-  var blob = new Blob([JSON.stringify({ app: 'commute-seat', version: APP_VERSION, records: records, lines: lines }, null, 1)], { type: 'application/json' });
+  var blob = new Blob([JSON.stringify({ app: 'commute-seat', version: APP_VERSION, records: records, lines: lines, conf: conf }, null, 1)], { type: 'application/json' });
   var a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
@@ -390,7 +627,8 @@ $('set-import').onchange = function (e) {
       records.forEach(function (r) { have[r.id] = 1; });
       d.records.forEach(function (r) { if (!have[r.id]) { records.push(r); add++; } });
       Object.keys(d.lines || {}).forEach(function (k) { if (!lines[k]) lines[k] = d.lines[k]; });
-      save(KEY_REC, records); save(KEY_LINES, lines);
+      if (d.conf && d.conf.memo) Object.keys(d.conf.memo).forEach(function (k) { if (!conf.memo[k]) conf.memo[k] = d.conf.memo[k]; });
+      save(KEY_REC, records); save(KEY_LINES, lines); saveConf();
       toast(add + ' 件を戻しました（同じ記録は重ねません）');
       renderSet();
     } catch (err) { alert('読めませんでした：' + err.message); }
@@ -408,45 +646,64 @@ $('set-clear').onclick = function () {
 /* 見本のデータ（使い方を見るため）。路線名に［見本］が付くので、あとで履歴から分かる */
 $('set-sample').onclick = function () {
   if (!confirm('見本のデータを 60 件入れます。よいですか？')) return;
-  var line = '［見本］〇〇線 上り', st = '△△駅', trains = ['7:02 各停', '7:12 急行', '7:21 各停'];
-  // 乗り口ごとの「座れる見込み」をかってに決めておく
-  var good = { '7:02 各停': ['3-2', '8-1'], '7:12 急行': ['1-1', '10-4'], '7:21 各停': ['5-3', '6-1'] };
-  var d0 = new Date(); d0.setDate(d0.getDate() - 90);
+  var line = '［見本］' + LINE_DEFAULT, trains = ['7:02 準急', '7:12 急行', '7:21 急行'];
+  var good = { '7:02 準急': ['3-2', '8-1'], '7:12 急行': ['1-1', '10-4'], '7:21 急行': ['5-3', '6-1'] };
+  var S = conf.stations, d0 = new Date(); d0.setDate(d0.getDate() - 90);
   var n = 0;
+  function rnd(k) { return Math.floor(Math.random() * k); }
   for (var i = 0; n < 60 && i < 120; i++) {
     var d = new Date(d0); d.setDate(d0.getDate() + i);
     if (d.getDay() === 0 || d.getDay() === 6) continue;
-    var tr = trains[n % 3], g = good[tr];
-    var useGood = Math.random() < 0.55;
-    var car, door;
-    if (useGood) { var p = g[Math.floor(Math.random() * g.length)].split('-'); car = +p[0]; door = +p[1]; }
-    else { car = 1 + Math.floor(Math.random() * 10); door = 1 + Math.floor(Math.random() * 4); }
-    var chance = useGood ? 0.8 : 0.3, x = Math.random(), res, later = null;
-    if (x < chance * 0.6) res = 'now';
-    else if (x < chance) { res = 'later'; later = 1 + Math.floor(Math.random() * 4); }
+    var tr = trains[n % 3], g = good[tr], from = S[0];
+    var useGood = Math.random() < 0.55, car, door;
+    if (useGood) { var p = g[rnd(g.length)].split('-'); car = +p[0]; door = +p[1]; }
+    else { car = 1 + rnd(10); door = 1 + rnd(4); }
+    var chance = useGood ? 0.8 : 0.4, x = Math.random(), res, seatAt = null;
+    if (x < chance * 0.4) { res = 'now'; seatAt = from; }
+    else if (x < chance) { res = 'later'; seatAt = Math.random() < 0.6 ? S[2] : S[1 + rnd(S.length - 2)]; }
     else res = 'stood';
-    records.push({
+    var offs = [];
+    for (var k = rnd(4); k > 0; k--) {
+      var st = Math.random() < 0.6 ? S[2] : S[1 + rnd(S.length - 1)];
+      offs.push({ car: Math.random() < 0.5 ? car : 1 + rnd(10), door: 1 + rnd(4), who: WHO_DEFAULT[rnd(5)], station: st, memo: '' });
+    }
+    var r = {
       id: 'sample' + n + Math.random().toString(36).slice(2, 6),
       date: d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()), dow: d.getDay(),
-      time: tr.split(' ')[0].padStart(5, '0'), line: line, station: st, train: tr,
-      car: car, door: door, res: res, later: later, crowd: 2 + Math.floor(Math.random() * 3), memo: ''
-    });
+      time: pad(+tr.split(':')[0]) + ':' + tr.split(':')[1].slice(0, 2), line: line, station: from, train: tr,
+      car: car, door: door, res: res, seatAt: seatAt, crowd: 2 + rnd(3), memo: '', offs: offs
+    };
+    r.later = laterCount(r);
+    records.push(r);
     n++;
   }
-  lines[line] = { cars: 10, doors: 4, note: '1号車は先頭（◇◇寄り）' };
+  lines[line] = { cars: 10, doors: 4, note: '' };
   save(KEY_REC, records); save(KEY_LINES, lines);
   toast('見本を ' + n + ' 件入れました');
   renderSet();
 };
 
 /* ---------- 起動 ---------- */
-setNow();
-guessDefault();
-refreshRec();
+(function start() {
+  save(KEY_LINES, lines); saveConf();
+  var dr = load(KEY_DRAFT, null);
+  // 12 時間以内の入れかけがあれば戻す
+  if (dr && dr.sel && Date.now() - dr.at < 12 * 3600 * 1000) {
+    sel = dr.sel; if (!sel.offs) sel.offs = []; if (!sel.o) sel.o = emptySel().o;
+    $('r-line').value = dr.line || LINE_DEFAULT; $('r-train').value = dr.train || '';
+    $('r-memo').value = dr.memo || ''; $('o-memo').value = dr.omemo || '';
+    $('r-date').value = dr.date; $('r-time').value = dr.time;
+    if (busy()) setTimeout(function () { toast('入れかけの記録を戻しました'); }, 300);
+  } else {
+    setNow();
+    guessDefault();
+  }
+  refreshRec();
+})();
 
 AutoUpdate.start({
-  isBusy: function () { return curTab === 'rec' && (sel.car || sel.res); },   // 記録の途中なら待つ
+  isBusy: function () { return curTab === 'rec' && busy(); },   // 記録の途中なら待つ（入れかけはしまってあるので消えはしない）
+  beforeReload: saveDraft,
   onWaiting: function () { toast('新しい版が届きました。記録が終わったら入れかわります'); }
 });
-// 記録したあと・タブを変えたあとに、待っていた入れかえをする
-document.addEventListener('click', function () { setTimeout(function () { if (!(sel.car || sel.res)) AutoUpdate.idle(); }, 500); });
+document.addEventListener('click', function () { setTimeout(function () { if (!busy()) AutoUpdate.idle(); }, 500); });

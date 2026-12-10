@@ -85,3 +85,30 @@ table.list th { background: #eef2f0; font-weight: normal; }
   color: #fff; padding: 10px 16px; border-radius: 20px; font-size: 14px; opacity: 0; transition: opacity .3s;
   pointer-events: none; z-index: 10; max-width: 90%; }
 #toast.show { opacity: .95; }
+
+/* v1.1.0 */
+nav button { font-size: 14px; }
+.grid.g3 { grid-template-columns: repeat(3, 1fr); }
+.grid.g7 { grid-template-columns: repeat(7, 1fr); }
+.grid.g7 button { padding: 9px 0; font-size: 15px; }
+.grid.g3 button { font-size: 15px; }
+.chips button.on { background: #1f6f5c; color: #fff; border-color: #1f6f5c; }
+.offbox { margin-top: 18px; background: #eaf3f7; border: 1px solid #c4dce6; border-radius: 10px; padding: 4px 10px 10px; }
+.offbox h2 { margin-top: 10px; }
+.offbox .sub, .stacard .sub { font-size: 13px; color: #445; margin: 10px 0 4px; }
+.offbox input { margin-top: 10px; }
+.addbtn { display: block; width: 100%; margin-top: 8px; font-weight: bold; background: #cfe5ee; border-color: #9cc4d4; }
+textarea { display: block; width: 100%; font-size: 16px; padding: 8px 10px; margin-top: 3px; border: 1px solid #c5ccc9;
+  border-radius: 8px; font-family: inherit; color: inherit; }
+.scrollx { overflow-x: auto; }
+.scrollx .heat th:first-child { white-space: nowrap; }
+.stacard { background: #fff; border: 1px solid #dde3e1; border-radius: 10px; padding: 10px 12px; margin: 10px 0; font-size: 14px; }
+.stahead { font-size: 18px; font-weight: bold; margin-bottom: 6px; }
+.stano { display: inline-block; width: 24px; height: 24px; line-height: 24px; text-align: center; border-radius: 12px;
+  background: #1f6f5c; color: #fff; font-size: 13px; margin-right: 6px; vertical-align: 2px; }
+.official, .mine { border-radius: 8px; padding: 6px 8px; margin: 6px 0; line-height: 1.6; }
+.official { background: #f3f6fa; }
+.mine { background: #f4faf1; }
+.tag { font-size: 11px; color: #667; }
+.src { font-size: 12px; margin-top: 2px; }
+.src a { color: #1f5f9c; }
