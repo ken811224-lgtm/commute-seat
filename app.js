@@ -1,5 +1,5 @@
 /* 通勤座席メモ：朝の電車で「どの列車の・何号車の・どのドアから乗れば座れたか」「どこで誰が降りたか」をためて、座りやすい乗り口を出す */
-var APP_VERSION = '1.5.0';
+var APP_VERSION = '1.6.0';
 document.getElementById('ver').textContent = 'v' + APP_VERSION;
 
 var KEY_REC = 'commute-seat-records';
@@ -185,9 +185,34 @@ function openOffEditor(off, opt) {
   document.body.classList.add('noscroll');
   $('modal').querySelector('.mbox').scrollTop = 0;
 }
-function closeModal() { $('modal').classList.add('hidden'); document.body.classList.remove('noscroll'); modalCtx = null; }
+/* 保存した記録の「自分が座った席」をなおす */
+function editMySeat(rid, after) {
+  var r = records.filter(function (x) { return x.id === rid; })[0];
+  if (!r) return;
+  var c = lineConf(r.line), st = { seat: r.mySeat || null };
+  modalCtx = { st: st, opt: { kind: 'my', onSave: function (no) { r.mySeat = no; save(KEY_REC, records); markDirty([r]); syncSoon(800); after(); } } };
+  $('m-title').textContent = '自分が座った席をなおす';
+  $('m-info').textContent = r.date + '（' + DOW[r.dow] + '）' + r.station + ' ' + r.train + '　' + r.car + '号車。押すと選ぶ・もう一度で外す';
+  $('m-del').classList.add('hidden');
+  function draw() {
+    $('m-form').innerHTML = seatDiagram(c, { seat: st.seat });
+    $('m-form').onclick = function (e) {
+      var b = e.target.closest('button[data-seat]');
+      if (!b) return;
+      var no = +b.dataset.seat, y = $('modal').querySelector('.mbox').scrollTop;
+      st.seat = st.seat === no ? null : no; draw();
+      $('modal').querySelector('.mbox').scrollTop = y;
+    };
+  }
+  draw();
+  $('modal').classList.remove('hidden');
+  document.body.classList.add('noscroll');
+  $('modal').querySelector('.mbox').scrollTop = 0;
+}
+function closeModal() { $('m-del').classList.remove('hidden'); $('modal').classList.add('hidden'); document.body.classList.remove('noscroll'); modalCtx = null; }
 $('m-cancel').onclick = closeModal;
 $('m-save').onclick = function () {
+  if (modalCtx.opt.kind === 'my') { modalCtx.opt.onSave(modalCtx.st.seat); closeModal(); toast('なおしました'); return; }
   var st = modalCtx.st, miss = [];
   if (!st.car) miss.push('号車');
   if (!st.station) miss.push('降りた駅');
@@ -411,6 +436,18 @@ function refreshRec() {
   buildButtons($('r-seatat'), stationsAfter(sel.station, false), sel.seatAt, '', function (v) { sel.seatAt = v; refreshRec(); });
   document.querySelectorAll('.result3 button').forEach(function (b) { b.classList.toggle('on', b.dataset.res === sel.res); });
   $('r-laterbox').classList.toggle('hidden', sel.res !== 'later');
+  // 自分が座った席（座れたときだけ）
+  $('r-mybox').classList.toggle('hidden', sel.res !== 'now' && sel.res !== 'later');
+  if (sel.mySeat && sel.mySeat > seatPlan(c).total) sel.mySeat = null;
+  $('r-mynote').textContent = sel.car ? '（' + sel.car + '号車・任意。押すと選ぶ・もう一度で外す）' : '（任意）';
+  $('r-myseat').innerHTML = seatDiagram(c, { seat: sel.mySeat || null });
+  $('r-myseat').onclick = function (e) {
+    var b = e.target.closest('button[data-seat]');
+    if (!b) return;
+    var no = +b.dataset.seat;
+    sel.mySeat = sel.mySeat === no ? null : no;
+    keepY(refreshRec);
+  };
   document.querySelectorAll('#r-crowd button').forEach(function (b) { b.classList.toggle('on', +b.dataset.v === sel.crowd); });
 
   // 降りた人
@@ -502,7 +539,8 @@ $('r-save').onclick = function () {
     date: date, dow: sel.dow != null ? sel.dow : new Date(date + 'T00:00:00').getDay(), time: $('r-time').value,
     line: line, station: sel.station, train: tr, car: sel.car, door: sel.door,
     res: sel.res, seatAt: sel.res === 'now' ? sel.station : sel.res === 'later' ? sel.seatAt : null,
-    crowd: sel.crowd, memo: $('r-memo').value.trim(), offs: sel.offs.slice()
+    crowd: sel.crowd, memo: $('r-memo').value.trim(), offs: sel.offs.slice(),
+    mySeat: sel.res !== 'stood' && sel.mySeat ? sel.mySeat : null
   };
   r.later = laterCount(r);
   records.push(r);
@@ -738,6 +776,21 @@ function renderSum() {
       }).join('') + '</table><p class="legend">乗った駅＝すぐ座れた回も入っています。</p>';
   }
 
+  // 自分が座った席
+  var my = {}, myN = 0;
+  recs.forEach(function (r) {
+    if (!r.mySeat) return;
+    var k = r.car + '号車 ' + r.mySeat + '番席';
+    var m = my[k] || (my[k] = { n: 0, st: {} });
+    m.n++; myN++; m.st[r.seatAt || r.station] = (m.st[r.seatAt || r.station] || 0) + 1;
+  });
+  if (myN) {
+    h += '<h2>自分が座った席</h2><table class="list"><tr><th>席</th><th>回数</th><th>座れた駅</th></tr>' +
+      Object.keys(my).sort(function (a, b) { return my[b].n - my[a].n; }).map(function (k) {
+        return '<tr><td>' + esc(k) + '</td><td>' + my[k].n + '</td><td>' + esc(topStations(my[k].st)) + '</td></tr>';
+      }).join('') + '</table>';
+  }
+
   // 降りた人：駅 × 号車
   var offs = allOffs(recs);
   if (offs.length) {
@@ -894,12 +947,16 @@ function renderHist() {
       '<div><b>' + esc(r.station) + ' ' + esc(r.train) + '</b>　' + r.car + '号車 ' + r.door + 'ドア　' + RES_LABEL[r.res] +
       (r.res === 'later' ? '（' + (r.seatAt ? esc(r.seatAt) + 'から' : laterCount(r) + '駅目') + '）' : '') +
       (r.crowd ? '　' + CROWD[r.crowd] : '') + '</div>' +
+      (r.res !== 'stood' ? '<div><button type="button" class="offbtn mybtn" data-rid="' + r.id + '">🪑 自分の席：' + (r.mySeat ? r.mySeat + '番席' : 'まだ入れていない') + '（押すと直せます）</button></div>' : '') +
       ((r.offs || []).length ? '<div class="when">降りた人（押すと直せます）</div><div class="offbtns">' + r.offs.map(function (o, i) {
         return '<button type="button" class="offbtn" data-rid="' + r.id + '" data-i="' + i + '">' + o.car + '号車' + (seatText(o) ? ' ' + seatText(o) : '') + ' ' + esc(personLabel(o)) + ' → ' + esc(o.station) + '</button>';
       }).join('') + '</div>' : '') +
       (r.memo ? '<div class="when">' + esc(r.memo) + '</div>' : '') + '</div></div>';
   }).join('');
-  $('h-out').querySelectorAll('.offbtn').forEach(function (b) {
+  $('h-out').querySelectorAll('.mybtn').forEach(function (b) {
+    b.onclick = function () { var y = window.scrollY; editMySeat(b.dataset.rid, function () { renderHist(); window.scrollTo(0, y); }); };
+  });
+  $('h-out').querySelectorAll('.offbtn:not(.mybtn)').forEach(function (b) {
     b.onclick = function () { var y = window.scrollY; editSavedOff(b.dataset.rid, +b.dataset.i, function () { renderHist(); window.scrollTo(0, y); }); };
   });
   $('h-out').querySelectorAll('.del').forEach(function (b) {
