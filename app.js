@@ -1,5 +1,5 @@
 /* 通勤座席メモ：朝の電車で「どの列車の・何号車の・どのドアから乗れば座れたか」「どこで誰が降りたか」をためて、座りやすい乗り口を出す */
-var APP_VERSION = '1.4.0';
+var APP_VERSION = '1.5.0';
 document.getElementById('ver').textContent = 'v' + APP_VERSION;
 
 var KEY_REC = 'commute-seat-records';
@@ -63,18 +63,36 @@ function seatPlan(c) {
   return { benches: benches, per: per, total: per * 2, seats: seats };
 }
 function seatDoor(c, no) { var s = seatPlan(c).seats[no]; return s ? s.door : null; }
+/* 席ごとの空きやすさ。乗った駅の次の駅で降りた人 3 点、2 駅目 2 点、それより先 1 点（早く空く席ほど高い） */
+function offPoint(o) {
+  var d = stIndex(o.station) - stIndex(o.from);
+  if (stIndex(o.station) < 0 || stIndex(o.from) < 0 || d < 1) return 1;
+  return d === 1 ? 3 : d === 2 ? 2 : 1;
+}
+function seatHeat(offs) {
+  var h = { pts: {}, n: {}, max: 0 };
+  offs.forEach(function (o) {
+    if (!o.seat) return;
+    h.pts[o.seat] = (h.pts[o.seat] || 0) + offPoint(o);
+    h.n[o.seat] = (h.n[o.seat] || 0) + 1;
+    if (h.pts[o.seat] > h.max) h.max = h.pts[o.seat];
+  });
+  h.max = Math.max(h.max, 6);   // 記録が少ないうちは 1 回見ただけの席を赤にしない（赤は 4 点から・黄は 2 点から）
+  return h;
+}
+var HEAT_LEGEND = '<div class="hotlegend"><span class="seat hot3">赤</span>よく空く <span class="seat hot2">黄</span>ときどき空く <span class="seat hot1">薄</span>たまに空く' +
+  '<div>点：乗った駅の次の駅で降りた人 3・2 駅目 2・それより先 1 を足す（1 回見ただけでは赤にならない）。「n人」は降りた人数。</div></div>';
 function seatText(o) {
   if (o.seat) return o.seat + '番席';
   return o.door ? o.door + 'ドアのそば' : '';
 }
-/* o = { seat, door, marks: {番号: 人数}, taken: {番号: 1} } */
+/* o = { seat, door, hot: seatHeat() の結果, taken: {番号: 1} } */
 function seatDiagram(c, o) {
-  var P = seatPlan(c), max = 0, marks = o.marks || {}, taken = o.taken || {};
-  Object.keys(marks).forEach(function (k) { if (marks[k] > max) max = marks[k]; });
+  var P = seatPlan(c), hot = o.hot || { pts: {}, n: {}, max: 0 }, taken = o.taken || {};
   function cell(no) {
-    var n = marks[no] || 0, cls = 'seat' + (o.seat === no ? ' on' : '') + (taken[no] ? ' taken' : '');
-    var st = n && o.seat !== no ? ' style="background:' + countColor(n, max) + '"' : '';
-    return '<button type="button" class="' + cls + '" data-seat="' + no + '"' + st + '>' + no + (n ? '<small>' + n + '人</small>' : '') + (taken[no] ? '<small>👤</small>' : '') + '</button>';
+    var p = hot.pts[no] || 0, n = hot.n[no] || 0, cls = 'seat' + (o.seat === no ? ' on' : '') + (taken[no] ? ' taken' : '');
+    if (p && o.seat !== no) cls += p >= hot.max * 2 / 3 ? ' hot3' : p >= hot.max / 3 ? ' hot2' : ' hot1';
+    return '<button type="button" class="' + cls + '" data-seat="' + no + '">' + no + (n ? '<small>' + n + '人</small>' : '') + (taken[no] ? '<small>👤</small>' : '') + '</button>';
   }
   var h = '<div class="car"><div class="cend">左の列</div><div class="cend">▲ 前</div><div class="cend">右の列</div>';
   var noL = 0, noR = P.per;
@@ -558,6 +576,14 @@ function renderBest() {
     h += '<h2>途中で席が空きやすい号車 <small>（' + scope + '・' + esc(st) + 'より先で降りた人）</small></h2>' +
       '<table class="list"><tr><th>号車</th><th>降りた人</th><th>多い駅</th></tr>' +
       bc.slice(0, 5).map(function (x) { return '<tr><td>' + x.car + '号車</td><td>' + x.n + '人</td><td>' + esc(topStations(x.st)) + '</td></tr>'; }).join('') + '</table>';
+    // 号車ごとの空きやすい席（号車を押して切りかえ）
+    if (bestCar == null || !bc.some(function (x) { return x.car === bestCar; })) bestCar = bc[0].car;
+    var inCar = offs.filter(function (o) { return o.car === bestCar && stIndex(o.station) > stIndex(st); });
+    h += '<h2>空きやすい席 <small>（' + scope + '・号車を押して切りかえ）</small></h2><div id="b-cars" class="grid">' +
+      bc.map(function (x) { return x.car; }).sort(function (a, b) { return a - b; }).map(function (v) {
+        return '<button type="button" data-v="' + v + '"' + (v === bestCar ? ' class="on"' : '') + '>' + v + '</button>';
+      }).join('') + '</div>' + HEAT_LEGEND + seatDiagram(lineConf($('b-line').value), { hot: seatHeat(inCar) });
+    if (!inCar.some(function (o) { return o.seat; })) h += '<p class="note">この号車は席まで記録した人がまだいません。</p>';
   }
   // まだ試していない乗り口
   var tried = {};
@@ -570,7 +596,11 @@ function renderBest() {
     if (pick.length) h += '<p class="note">まだ試していない近くの乗り口：' + pick.map(function (k) { var p = k.split('-'); return p[0] + '号車' + p[1] + 'ドア'; }).join('、') + '</p>';
   }
   $('b-out').innerHTML = h;
+  if ($('b-cars')) $('b-cars').querySelectorAll('button').forEach(function (b) {
+    b.onclick = function () { bestCar = +b.dataset.v; keepY(renderBest); };
+  });
 }
+var bestCar = null;
 ['b-line', 'b-station', 'b-train', 'b-weekday'].forEach(function (id) { $(id).addEventListener('change', renderBest); });
 
 /* ---------- 降りる人をさがす ----------
@@ -599,9 +629,7 @@ function renderFind() {
   offs.forEach(function (o) { o.hit = fq.tags.filter(function (t) { return o.tags.indexOf(t) >= 0; }).length; });
   if (fq.tags.length) offs = offs.filter(function (o) { return o.hit > 0; });
   // 席の図の数（席はしぼる前の数）
-  var marks = {};
-  offs.forEach(function (o) { if (o.seat) marks[o.seat] = (marks[o.seat] || 0) + 1; });
-  $('f-seat').innerHTML = seatDiagram(c, { seat: fq.seat, door: fq.door, marks: marks });
+  $('f-seat').innerHTML = HEAT_LEGEND + seatDiagram(c, { seat: fq.seat, door: fq.door, hot: seatHeat(offs) });
   $('f-seat').onclick = function (e) {
     var b = e.target.closest('button');
     if (!b) return;

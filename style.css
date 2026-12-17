@@ -162,3 +162,14 @@ body.noscroll { overflow: hidden; }
 .pst .bar i { display: block; height: 100%; background: #d39b14; border-radius: 5px; }
 .pst small { width: 36px; text-align: right; color: #667; }
 .hitt { color: #1f6f5c; }
+
+/* v1.5.0 空きやすい席の色分け */
+.seat.hot3 { background: #e5483b; border-color: #b8322a; color: #fff; font-weight: bold; }
+.seat.hot3 small { color: #fff; }
+.seat.hot2 { background: #ffd24a; border-color: #d9a91a; font-weight: bold; }
+.seat.hot1 { background: #fff3c2; border-color: #e8d48a; }
+.hotlegend { font-size: 12px; color: #556; margin: 4px 0; line-height: 2; }
+.hotlegend .seat { display: inline-block; height: auto; padding: 1px 6px; margin: 0 2px 0 6px; border: 1px solid; }
+.hotlegend .seat:first-child { margin-left: 0; }
+.hotlegend div { line-height: 1.4; }
+#b-cars button { padding: 8px 0; }
