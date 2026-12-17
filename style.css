@@ -116,3 +116,49 @@ textarea { display: block; width: 100%; font-size: 16px; padding: 8px 10px; marg
 #s-cars button { padding: 8px 0; }
 #cloud { font-size: 11px; font-weight: normal; background: rgba(255,255,255,.18); border-radius: 8px; padding: 1px 6px; }
 #cloud:empty { display: none; }
+
+/* v1.4.0 座席の図・チェックボックス・なおす画面・降りる人をさがす */
+nav button { font-size: 13px; }
+.car { display: grid; grid-template-columns: 1fr 74px 1fr; gap: 2px 0; background: #fff; border: 2px solid #9aa8a3;
+  border-radius: 14px; padding: 6px; max-width: 340px; margin: 4px auto; }
+.cend { text-align: center; font-size: 11px; color: #667; padding: 2px 0 4px; }
+.seat { padding: 0; height: 28px; font-size: 13px; border-radius: 4px; background: #f2e8d2; border-color: #d8c7a3;
+  margin: 0 2px; line-height: 1.1; }
+.seat small { font-size: 10px; margin-left: 3px; color: #1f4f7a; }
+.seat.on { background: #1f6f5c; border-color: #1f6f5c; color: #fff; font-weight: bold; }
+.seat.on small { color: #fff; }
+.seat.taken { outline: 2px dashed #e08a2e; }
+.aisle { background: repeating-linear-gradient(#fff, #fff 6px, #f1f3f2 6px, #f1f3f2 12px); }
+.dgap { border-top: 2px dashed #b9c4c0; border-bottom: 2px dashed #b9c4c0; margin: 3px 0; background: #eef5f9; }
+.dbtn { padding: 4px 0; font-size: 12px; margin: 3px 0; background: #eef5f9; border-color: #b6d0dc; }
+.dbtn.on { background: #1f5f9c; color: #fff; border-color: #1f5f9c; }
+.dbtn.near { border-color: #1f5f9c; border-width: 2px; }
+.ckgrp { margin: 6px 0; }
+.ckh { font-size: 12px; color: #667; margin-bottom: 3px; }
+.cks { display: flex; flex-wrap: wrap; gap: 6px; }
+.ck { display: inline-flex; align-items: center; gap: 5px; margin: 0; padding: 7px 10px; border: 1px solid #c5ccc9;
+  border-radius: 8px; background: #fff; font-size: 14px; color: #1d2421; cursor: pointer; }
+.ck input { width: 18px; height: 18px; }
+.ck.on { background: #dff0e9; border-color: #1f6f5c; font-weight: bold; }
+.ofmemo { margin-top: 10px; }
+.offrow { flex: 1; cursor: pointer; }
+.offbtns { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.offbtn { padding: 4px 8px; font-size: 12px; text-align: left; background: #eaf3f7; border-color: #c4dce6; }
+.offtr { cursor: pointer; }
+.offtr:active { background: #e6efec; }
+#modal { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; justify-content: center; }
+#modal.hidden { display: none; }
+.mbox { background: #f3f5f4; width: 100%; max-width: 640px; max-height: 92vh; overflow-y: auto; border-radius: 14px 14px 0 0;
+  padding: 4px 12px calc(16px + env(safe-area-inset-bottom)); }
+.mbtns { display: flex; gap: 8px; margin-top: 10px; }
+.mbtns button { flex: 1; }
+body.noscroll { overflow: hidden; }
+#f-dow button { padding: 6px 10px; }
+#f-clear { margin-top: 8px; }
+.predict { background: #fff8dc; border: 1px solid #ecd98a; border-radius: 10px; padding: 8px 10px; margin: 6px 0; }
+.pst { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 14px; }
+.pst span { width: 64px; }
+.pst .bar { flex: 1; height: 10px; background: #efe6bd; border-radius: 5px; }
+.pst .bar i { display: block; height: 100%; background: #d39b14; border-radius: 5px; }
+.pst small { width: 36px; text-align: right; color: #667; }
+.hitt { color: #1f6f5c; }

@@ -17,6 +17,7 @@
   <h1>🚃 通勤座席メモ <span id="ver"></span> <span id="cloud"></span></h1>
   <nav id="tabs">
     <button data-tab="rec" class="on">記録</button>
+    <button data-tab="find">降りる</button>
     <button data-tab="best">おすすめ</button>
     <button data-tab="sum">集計</button>
     <button data-tab="sta">駅</button>
@@ -62,22 +63,8 @@
   <!-- 降りた人 -->
   <div class="offbox">
     <h2>👤 途中で降りた人 <small>（見かけたら。何人でも）</small></h2>
-    <p class="note">座っていた人が降りたら、号車・降りた駅を選んで［＋足す］。性別・年齢層・職業・特徴・メモは分かる分だけ。号車は自分の号車が入っています。</p>
-    <div class="sub">号車</div>
-    <div id="o-cars" class="grid"></div>
-    <div class="sub">近いドア <small>（席がどのドアのそばか・任意）</small></div>
-    <div id="o-doors" class="grid"></div>
-    <div class="sub">性別</div>
-    <div id="o-sex" class="chips"></div>
-    <div class="sub">年齢層</div>
-    <div id="o-age" class="chips"></div>
-    <div class="sub">職業</div>
-    <div id="o-job" class="chips"></div>
-    <div class="sub">特徴 <small>（1 つ選ぶ・任意）</small></div>
-    <select id="o-feat"></select>
-    <div class="sub">降りた駅</div>
-    <div id="o-station" class="grid g3"></div>
-    <input id="o-memo" placeholder="メモ（自由に）例：毎朝見る人・グレーのコート">
+    <p class="note">座っていた人が降りたら、号車・席・降りた駅を選んで［＋足す］。特徴は当てはまるものにチェック（いくつでも・分かる分だけ）。足した人は押すと直せます。</p>
+    <div id="o-form"></div>
     <button id="o-add" class="addbtn">＋足す</button>
     <div id="o-list"></div>
   </div>
@@ -93,6 +80,21 @@
 
   <button id="r-save" class="big">記録する</button>
   <p class="note">入れている途中のものはスマホにしまわれます。アプリを閉じても消えません。</p>
+</section>
+
+<!-- ===== 降りる人をさがす ===== -->
+<section id="tab-find" class="tab">
+  <p class="note">いま座っている人の号車・席・特徴を選ぶと、前に同じような人がどの駅で降りたかが出ます。どれも選ばなくてもかまいません（選ぶほどしぼれます）。</p>
+  <div class="sub">曜日</div>
+  <div id="f-dow" class="chips"></div>
+  <div class="sub">号車</div>
+  <div id="f-cars" class="grid"></div>
+  <div class="sub">席 <small>（数字＝その席で降りた人。青が濃いほど多い）</small></div>
+  <div id="f-seat"></div>
+  <div class="sub">特徴 <small>（当てはまるものにチェック）</small></div>
+  <div id="f-tags"></div>
+  <button id="f-clear">選んだのを外す</button>
+  <div id="f-out"></div>
 </section>
 
 <!-- ===== おすすめ ===== -->
@@ -149,7 +151,8 @@
   <label>年齢層<input id="set-ages"></label>
   <label>職業<input id="set-jobs"></label>
   <label>特徴（プルダウン）<input id="set-feats"></label>
-  <h2>路線ごとの両数・ドアの数</h2>
+  <h2>路線ごとの両数・ドア・座席の数</h2>
+  <p class="note">座席の数は、端（車両のはし）の 1 列と、ドアとドアの間の 1 列の人数。座席の図はこの数で描きます。</p>
   <div id="set-lines"></div>
   <h2>☁ スプレッドシートに保存</h2>
   <p class="note">記録はまずスマホにしまい、電波があるときに Google スプレッドシート「通勤座席メモの記録」へ送ります。つなぐときは、パソコンに出した「つなぐ QR」をスマホで読むと、下の 2 つが自動で入ります。［見本］の記録は送りません。</p>
@@ -171,6 +174,17 @@
 <datalist id="dl-line"></datalist>
 <datalist id="dl-train"></datalist>
 <div id="toast"></div>
+
+<!-- 降りた人をなおす -->
+<div id="modal" class="hidden">
+  <div class="mbox">
+    <h2 id="m-title">降りた人をなおす</h2>
+    <div id="m-info" class="note"></div>
+    <div id="m-form"></div>
+    <button id="m-save" class="big">なおす</button>
+    <div class="mbtns"><button id="m-cancel">やめる</button><button id="m-del" class="danger">この人を消す</button></div>
+  </div>
+</div>
 
 <script src="auto-update.js"></script>
 <script src="stations.js"></script>
